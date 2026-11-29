@@ -348,6 +348,7 @@ export async function getTodayDashboardData(dateStr) {
       s.id, s.timestamp, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date, s.product_id, s.quantity, 
       s.price_per_item, s.total_amount, s.payment_method, s.received_by, 
       s.notes, s.is_mixed, s.source,
+      s.order_group_id, s.receipt_number, s.customer_name, s.customer_phone,
       p.name AS product_name,
       m.name AS received_by_name
     FROM sales s
@@ -361,6 +362,7 @@ export async function getTodayDashboardData(dateStr) {
     SELECT 
       e.id, e.timestamp, TO_CHAR(e.expense_date, 'YYYY-MM-DD') AS expense_date, e.category_id, e.description, 
       e.amount, e.payment_method, e.paid_by, e.expense_type, e.notes, e.source,
+      e.expense_group_id, e.receipt_number,
       c.name AS category_name,
       m.name AS paid_by_name
     FROM expenses e
@@ -377,13 +379,25 @@ export async function getTodayDashboardData(dateStr) {
     pool.query('SELECT id, name FROM members ORDER BY name;'),
   ]);
 
-  const todaySales = salesRes.rows.filter((r) => r.sale_date === targetDate);
-  const yesterdaySales = salesRes.rows.filter((r) => r.sale_date === yesterdayDate);
-  const lastWeekSales = salesRes.rows.filter((r) => r.sale_date === lastWeekDate);
+  const parsedSalesRows = salesRes.rows.map((r) => ({
+    ...r,
+    quantity: parseInt(r.quantity, 10) || 1,
+    price_per_item: r.price_per_item !== null && r.price_per_item !== undefined ? parseFloat(r.price_per_item) : null,
+    total_amount: parseFloat(r.total_amount) || 0,
+  }));
 
-  const todayExpenses = expensesRes.rows.filter((r) => r.expense_date === targetDate);
-  const yesterdayExpenses = expensesRes.rows.filter((r) => r.expense_date === yesterdayDate);
-  const lastWeekExpenses = expensesRes.rows.filter((r) => r.expense_date === lastWeekDate);
+  const parsedExpenseRows = expensesRes.rows.map((r) => ({
+    ...r,
+    amount: parseFloat(r.amount) || 0,
+  }));
+
+  const todaySales = parsedSalesRows.filter((r) => r.sale_date === targetDate);
+  const yesterdaySales = parsedSalesRows.filter((r) => r.sale_date === yesterdayDate);
+  const lastWeekSales = parsedSalesRows.filter((r) => r.sale_date === lastWeekDate);
+
+  const todayExpenses = parsedExpenseRows.filter((r) => r.expense_date === targetDate);
+  const yesterdayExpenses = parsedExpenseRows.filter((r) => r.expense_date === yesterdayDate);
+  const lastWeekExpenses = parsedExpenseRows.filter((r) => r.expense_date === lastWeekDate);
 
   const sales = calculateSales(todaySales);
   const orders = calculateOrders(todaySales);

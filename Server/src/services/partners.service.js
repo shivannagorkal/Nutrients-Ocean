@@ -17,11 +17,13 @@ export class PartnersService {
     const membersRes = await pool.query('SELECT id, name, email FROM members ORDER BY name ASC;');
     const members = membersRes.rows;
 
-    // 2. Query all active sales (for all-time sales total)
+    // 2. Query all active sales (for all-time sales total & payment split)
     const salesRes = await pool.query(
-      'SELECT total_amount FROM sales WHERE deleted_at IS NULL;'
+      'SELECT total_amount, payment_method FROM sales WHERE deleted_at IS NULL;'
     );
     const totalSales = calculateSales(salesRes.rows);
+    const cashSales = calculateSales(salesRes.rows.filter((s) => s.payment_method === 'Cash'));
+    const upiSales = calculateSales(salesRes.rows.filter((s) => s.payment_method === 'UPI'));
 
     // 3. Query all active expenses
     const expensesRes = await pool.query(`
@@ -98,9 +100,17 @@ export class PartnersService {
 
     // Estimated revenue balance card
     // Formula: Total Sales - regular expenses whose payment method is not Personal Payment - total Reimbursed
-    const nonPersonalRegularExpenses = regularExpenses
-      .filter((e) => e.payment_method !== 'Personal Payment')
-      .reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
+    const cashExpenses = round2(
+      regularExpenses
+        .filter((e) => e.payment_method === 'Cash')
+        .reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0)
+    );
+    const upiExpenses = round2(
+      regularExpenses
+        .filter((e) => e.payment_method === 'UPI')
+        .reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0)
+    );
+    const nonPersonalRegularExpenses = round2(cashExpenses + upiExpenses);
 
     const totalReimbursed = settlementsRes.rows.reduce(
       (acc, s) => acc + (parseFloat(s.amount) || 0),
@@ -112,6 +122,14 @@ export class PartnersService {
       nonPersonalRegularExpenses,
       totalReimbursed
     );
+
+    const remainingToPayback = round2(Math.max(0, totalInvestment - Math.max(0, netAllTime)));
+    const profitAfterPayback = round2(Math.max(0, netAllTime - totalInvestment));
+    const totalStillOwed = round2(
+      partners.reduce((acc, p) => acc + Math.max(0, p.stillOwed || 0), 0)
+    );
+    const currentAmountAfterPartnerDues = round2(estimatedBalance - totalStillOwed);
+    const currentAmountAfterPayback = round2(estimatedBalance - remainingToPayback);
 
     const formattedSettlements = settlementsRes.rows.map((s) => ({
       id: s.id,
@@ -130,10 +148,39 @@ export class PartnersService {
     }));
 
     return {
+      summary: {
+        totalSales,
+        totalExpenses,
+        netProfitLoss: netAllTime,
+        isProfit: netAllTime >= 0,
+        totalInvestment,
+        remainingToPayback,
+        profitAfterPayback,
+        currentAmount: round2(estimatedBalance),
+        totalStillOwed,
+        currentAmountAfterPartnerDues,
+        currentAmountAfterPayback,
+      },
+      paymentBalances: {
+        cash: {
+          sales: cashSales,
+          expenses: cashExpenses,
+          currentAmount: round2(cashSales - cashExpenses),
+        },
+        upi: {
+          sales: upiSales,
+          expenses: upiExpenses,
+          currentAmount: round2(upiSales - upiExpenses),
+        },
+        totalReimbursed: round2(totalReimbursed),
+        combinedAfterSettlements: round2(estimatedBalance),
+      },
       payback: {
         ...payback,
         netAllTime,
         totalInvestment,
+        remainingToPayback,
+        profitAfterPayback,
       },
       partners,
       estimatedRevenueBalance: {

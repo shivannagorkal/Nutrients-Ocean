@@ -71,6 +71,8 @@ export const updateSaleSchema = {
       total_amount: z.number().min(0.01).max(1000000).optional(),
       payment_method: z.enum(['UPI', 'Cash']).optional(),
       received_by: z.string().uuid('Invalid member ID').optional(),
+      customer_name: z.string().trim().max(255).optional().nullable(),
+      customer_phone: z.string().trim().max(20).optional().nullable(),
       notes: z.string().trim().max(500).optional().nullable(),
     })
     .strict(),
@@ -137,9 +139,21 @@ export const createSaleOrderSchema = {
     .strict(),
 };
 
+export const createSaleOrdersBatchSchema = {
+  body: z
+    .object({
+      orders: z
+        .array(createSaleOrderSchema.body)
+        .min(1, 'Batch must contain at least one order')
+        .max(25, 'Cannot submit more than 25 orders at once'),
+    })
+    .strict(),
+};
+
 export default {
   createSaleSchema,
   createSaleOrderSchema,
+  createSaleOrdersBatchSchema,
   updateSaleSchema,
   getSaleParamsSchema,
   listSalesQuerySchema,

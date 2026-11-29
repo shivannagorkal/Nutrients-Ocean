@@ -29,6 +29,15 @@ export class SalesController {
     }
   }
 
+  static async createSaleOrdersBatch(req, res, next) {
+    try {
+      const result = await SalesService.createSaleOrdersBatch(req.body, req.user.email);
+      return res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async listSales(req, res, next) {
     try {
       const data = await SalesService.listSales(req.query);

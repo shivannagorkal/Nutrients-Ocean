@@ -100,9 +100,9 @@ export class SalesService {
   }
 
   /**
-   * Create a multi-item sale order
+   * Internal helper to insert a single multi-item order using an active DB client.
    */
-  static async createSaleOrder(data, userEmail) {
+  static async _insertOrderWithClient(client, orderData, productMap, userEmail, orderIndex = 0) {
     const {
       sale_date,
       payment_method,
@@ -111,128 +111,174 @@ export class SalesService {
       customer_phone = null,
       notes = null,
       items = [],
-    } = data;
+    } = orderData;
 
-    if (!items || items.length === 0) {
-      throw new AppError('Order must contain at least one item', 400, 'EMPTY_ORDER');
-    }
-
-    // Verify received_by member exists
-    const memberRes = await pool.query('SELECT id, name FROM members WHERE id = $1;', [received_by]);
-    if (memberRes.rows.length === 0) {
-      throw new AppError('Received by member not found', 400, 'MEMBER_NOT_FOUND');
-    }
-
-    // Fetch and validate all products
-    const productIds = items.map((it) => it.product_id);
-    const prodRes = await pool.query(
-      'SELECT id, name, default_price FROM products WHERE id = ANY($1::uuid[]) AND is_active = true;',
-      [productIds]
-    );
-    const productMap = new Map(prodRes.rows.map((p) => [p.id, p]));
-
-    for (const it of items) {
-      const prod = productMap.get(it.product_id);
-      if (!prod) {
-        throw new AppError(`Product with ID ${it.product_id} not found or is inactive`, 400, 'PRODUCT_NOT_FOUND');
-      }
-      const isMixed = prod.name.toLowerCase() === 'other';
-      const itemNotes = it.notes || notes;
-      if (isMixed && (!itemNotes || itemNotes.trim().length < 3)) {
-        throw new AppError(
-          'Notes are required (minimum 3 characters) when product is "Other"',
-          400,
-          'VALIDATION_ERROR'
-        );
-      }
-    }
-
-    // Generate shared order_group_id and receipt number
     const orderGroupId = crypto.randomUUID();
     const d = new Date();
     const datePart = d.toISOString().slice(2, 10).replace(/-/g, '');
     const rand = Math.floor(100 + Math.random() * 900);
-    const receiptNumber = `NO-SAL-${datePart}-${rand}`;
+    const suffix = orderIndex > 0 ? `-${orderIndex + 1}` : '';
+    const receiptNumber = `NO-SAL-${datePart}-${rand}${suffix}`;
+
+    const insertedRecords = [];
+    let totalOrderAmount = 0;
+
+    for (const it of items) {
+      const prod = productMap.get(it.product_id);
+      const isMixed = prod.name.toLowerCase() === 'other';
+      const qty = parseInt(it.quantity, 10) || 1;
+      const pricePerItem =
+        it.price_per_item !== undefined && it.price_per_item !== null
+          ? Number(it.price_per_item)
+          : Number(prod.default_price);
+      const lineTotal =
+        it.total_amount !== undefined && it.total_amount !== null
+          ? Number(it.total_amount)
+          : qty * pricePerItem;
+
+      totalOrderAmount += lineTotal;
+
+      const insertQuery = `
+        INSERT INTO sales (
+          sale_date, product_id, quantity, price_per_item, total_amount,
+          payment_method, received_by, notes, is_mixed, source, created_by,
+          order_group_id, receipt_number, customer_name, customer_phone
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'app', $10, $11, $12, $13, $14)
+        RETURNING *;
+      `;
+
+      const res = await client.query(insertQuery, [
+        sale_date,
+        it.product_id,
+        qty,
+        pricePerItem,
+        lineTotal,
+        payment_method,
+        received_by,
+        it.notes ? it.notes.trim() : (notes ? notes.trim() : null),
+        isMixed,
+        userEmail,
+        orderGroupId,
+        receiptNumber,
+        customer_name ? customer_name.trim() : null,
+        customer_phone ? customer_phone.trim() : null,
+      ]);
+
+      const record = res.rows[0];
+      record.price_per_item = record.price_per_item ? parseFloat(record.price_per_item) : null;
+      record.total_amount = parseFloat(record.total_amount);
+      insertedRecords.push(record);
+    }
+
+    return {
+      order_group_id: orderGroupId,
+      receipt_number: receiptNumber,
+      total_amount: totalOrderAmount,
+      items_count: insertedRecords.length,
+      customer_name: customer_name ? customer_name.trim() : null,
+      customer_phone: customer_phone ? customer_phone.trim() : null,
+      records: insertedRecords,
+    };
+  }
+
+  /**
+   * Create a multi-item sale order
+   */
+  static async createSaleOrder(data, userEmail) {
+    const result = await this.createSaleOrdersBatch({ orders: [data] }, userEmail);
+    return result.orders[0];
+  }
+
+  /**
+   * Create multiple multi-item sale orders simultaneously in a single transaction
+   */
+  static async createSaleOrdersBatch(data, userEmail) {
+    const { orders = [] } = data;
+    if (!orders || orders.length === 0) {
+      throw new AppError('Batch must contain at least one order', 400, 'EMPTY_BATCH');
+    }
+
+    // Collect all unique member IDs and product IDs across all orders
+    const memberIds = [...new Set(orders.map((o) => o.received_by))];
+    const memRes = await pool.query('SELECT id, name FROM members WHERE id = ANY($1::uuid[]);', [memberIds]);
+    const memberSet = new Set(memRes.rows.map((m) => m.id));
+    for (const mId of memberIds) {
+      if (!memberSet.has(mId)) {
+        throw new AppError('Received by member not found', 400, 'MEMBER_NOT_FOUND');
+      }
+    }
+
+    const allProductIds = [...new Set(orders.flatMap((o) => (o.items || []).map((it) => it.product_id)))];
+    if (allProductIds.length === 0) {
+      throw new AppError('Order must contain at least one item', 400, 'EMPTY_ORDER');
+    }
+
+    const prodRes = await pool.query(
+      'SELECT id, name, default_price FROM products WHERE id = ANY($1::uuid[]) AND is_active = true;',
+      [allProductIds]
+    );
+    const productMap = new Map(prodRes.rows.map((p) => [p.id, p]));
+
+    for (const order of orders) {
+      if (!order.items || order.items.length === 0) {
+        throw new AppError('Order must contain at least one item', 400, 'EMPTY_ORDER');
+      }
+      for (const it of order.items) {
+        const prod = productMap.get(it.product_id);
+        if (!prod) {
+          throw new AppError(`Product with ID ${it.product_id} not found or is inactive`, 400, 'PRODUCT_NOT_FOUND');
+        }
+        const isMixed = prod.name.toLowerCase() === 'other';
+        const itemNotes = it.notes || order.notes;
+        if (isMixed && (!itemNotes || itemNotes.trim().length < 3)) {
+          throw new AppError(
+            'Notes are required (minimum 3 characters) when product is "Other"',
+            400,
+            'VALIDATION_ERROR'
+          );
+        }
+      }
+    }
 
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      const createdOrders = [];
+      let grandTotal = 0;
+      let totalItems = 0;
 
-      const insertedRecords = [];
-      let totalOrderAmount = 0;
-
-      for (const it of items) {
-        const prod = productMap.get(it.product_id);
-        const isMixed = prod.name.toLowerCase() === 'other';
-        const qty = parseInt(it.quantity, 10) || 1;
-        const pricePerItem =
-          it.price_per_item !== undefined && it.price_per_item !== null
-            ? Number(it.price_per_item)
-            : Number(prod.default_price);
-        const lineTotal =
-          it.total_amount !== undefined && it.total_amount !== null
-            ? Number(it.total_amount)
-            : qty * pricePerItem;
-
-        totalOrderAmount += lineTotal;
-
-        const insertQuery = `
-          INSERT INTO sales (
-            sale_date, product_id, quantity, price_per_item, total_amount,
-            payment_method, received_by, notes, is_mixed, source, created_by,
-            order_group_id, receipt_number, customer_name, customer_phone
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'app', $10, $11, $12, $13, $14)
-          RETURNING *;
-        `;
-
-        const res = await client.query(insertQuery, [
-          sale_date,
-          it.product_id,
-          qty,
-          pricePerItem,
-          lineTotal,
-          payment_method,
-          received_by,
-          it.notes ? it.notes.trim() : (notes ? notes.trim() : null),
-          isMixed,
-          userEmail,
-          orderGroupId,
-          receiptNumber,
-          customer_name ? customer_name.trim() : null,
-          customer_phone ? customer_phone.trim() : null,
-        ]);
-
-        const record = res.rows[0];
-        record.price_per_item = record.price_per_item ? parseFloat(record.price_per_item) : null;
-        record.total_amount = parseFloat(record.total_amount);
-        insertedRecords.push(record);
+      for (let i = 0; i < orders.length; i++) {
+        const created = await this._insertOrderWithClient(client, orders[i], productMap, userEmail, i);
+        createdOrders.push(created);
+        grandTotal += created.total_amount;
+        totalItems += created.items_count;
       }
 
       await client.query('COMMIT');
 
-      // Audit log for bulk order
-      await recordAudit({
-        userEmail,
-        action: 'create_order',
-        entity: 'sales',
-        entityId: orderGroupId,
-        after: {
-          order_group_id: orderGroupId,
-          receipt_number: receiptNumber,
-          total_amount: totalOrderAmount,
-          items_count: insertedRecords.length,
-          customer_name,
-          customer_phone,
-        },
-      });
+      for (const created of createdOrders) {
+        await recordAudit({
+          userEmail,
+          action: 'create_order',
+          entity: 'sales',
+          entityId: created.order_group_id,
+          after: {
+            order_group_id: created.order_group_id,
+            receipt_number: created.receipt_number,
+            total_amount: created.total_amount,
+            items_count: created.items_count,
+            customer_name: created.customer_name,
+            customer_phone: created.customer_phone,
+          },
+        });
+      }
 
       return {
-        order_group_id: orderGroupId,
-        receipt_number: receiptNumber,
-        total_amount: totalOrderAmount,
-        items_count: insertedRecords.length,
-        records: insertedRecords,
+        orders_count: createdOrders.length,
+        total_items: totalItems,
+        total_amount: grandTotal,
+        orders: createdOrders,
       };
     } catch (err) {
       await client.query('ROLLBACK');
@@ -394,6 +440,14 @@ export class SalesService {
     const updatedTotal = data.total_amount || existing.total_amount;
     const updatedPayment = data.payment_method || existing.payment_method;
     const updatedReceivedBy = data.received_by || existing.received_by;
+    const updatedCustomerName =
+      data.customer_name !== undefined
+        ? (data.customer_name ? data.customer_name.trim() : null)
+        : existing.customer_name;
+    const updatedCustomerPhone =
+      data.customer_phone !== undefined
+        ? (data.customer_phone ? data.customer_phone.trim() : null)
+        : existing.customer_phone;
 
     const updateQuery = `
       UPDATE sales
@@ -407,8 +461,10 @@ export class SalesService {
         received_by = $7,
         notes = $8,
         is_mixed = $9,
+        customer_name = $10,
+        customer_phone = $11,
         updated_at = NOW()
-      WHERE id = $10 AND deleted_at IS NULL
+      WHERE id = $12 AND deleted_at IS NULL
       RETURNING *;
     `;
 
@@ -422,6 +478,8 @@ export class SalesService {
       updatedReceivedBy,
       finalNotes ? finalNotes.trim() : null,
       isMixed,
+      updatedCustomerName,
+      updatedCustomerPhone,
       id,
     ]);
 

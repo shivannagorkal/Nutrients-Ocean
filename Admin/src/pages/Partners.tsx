@@ -6,10 +6,13 @@ import {
   Users,
   ShieldCheck,
   TrendingUp,
+  TrendingDown,
   AlertTriangle,
   Info,
   DollarSign,
   Wallet,
+  Banknote,
+  Smartphone,
   ArrowRight,
 } from 'lucide-react';
 import { usePartnersDashboard } from '../api/partners';
@@ -83,6 +86,172 @@ export default function Partners() {
         </button>
       </div>
 
+      {/* All-Time Financial Summary (Total, Profit/Loss, Profit After Payback, Current Amount After Payback) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 1. Total Amount (Sales) */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+            <span>Total Amount (Sales)</span>
+            <span className="p-1.5 rounded-lg bg-slate-100 text-slate-700">
+              <DollarSign className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 mb-1">
+            <span className="text-xl font-black text-slate-900 tracking-tight">
+              {formatRupee(data?.summary?.totalSales ?? data?.estimatedRevenueBalance?.totalSales)}
+            </span>
+          </div>
+          <div className="pt-2 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
+            <span>Regular Expenses:</span>
+            <span className="font-bold text-rose-600">
+              {formatRupee(data?.summary?.totalExpenses ?? 0)}
+            </span>
+          </div>
+        </div>
+
+        {/* 2. Profit / Loss */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+            <span>Profit / Loss (All Time)</span>
+            <span
+              className={`p-1.5 rounded-lg ${
+                (data?.summary?.netProfitLoss ?? data?.payback?.netAllTime ?? 0) >= 0
+                  ? 'bg-emerald-50 text-emerald-600'
+                  : 'bg-rose-50 text-rose-600'
+              }`}
+            >
+              {(data?.summary?.netProfitLoss ?? data?.payback?.netAllTime ?? 0) >= 0 ? (
+                <TrendingUp className="h-3.5 w-3.5" />
+              ) : (
+                <TrendingDown className="h-3.5 w-3.5" />
+              )}
+            </span>
+          </div>
+          <div className="mt-2 mb-1 flex items-center gap-2">
+            <span
+              className={`text-xl font-black tracking-tight ${
+                (data?.summary?.netProfitLoss ?? data?.payback?.netAllTime ?? 0) >= 0
+                  ? 'text-emerald-700'
+                  : 'text-rose-600'
+              }`}
+            >
+              {formatRupee(data?.summary?.netProfitLoss ?? data?.payback?.netAllTime)}
+            </span>
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                (data?.summary?.netProfitLoss ?? data?.payback?.netAllTime ?? 0) >= 0
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+              }`}
+            >
+              {(data?.summary?.netProfitLoss ?? data?.payback?.netAllTime ?? 0) >= 0 ? 'PROFIT' : 'LOSS'}
+            </span>
+          </div>
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400 font-medium">
+            Total Sales − Regular Expenses
+          </div>
+        </div>
+
+        {/* 3. Profit After Payback */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+            <span>Profit After Payback</span>
+            <span className="p-1.5 rounded-lg bg-amber-50 text-amber-700">
+              <ShieldCheck className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 mb-1">
+            <span className="text-xl font-black text-emerald-700 tracking-tight">
+              {formatRupee(data?.summary?.profitAfterPayback ?? data?.payback?.profitAfterPayback ?? 0)}
+            </span>
+          </div>
+          <div className="pt-2 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
+            <span>Remaining Payback:</span>
+            <span className="font-bold text-amber-700">
+              {formatRupee(
+                data?.summary?.remainingToPayback ??
+                  Math.max(
+                    0,
+                    (data?.payback?.totalInvestment ?? 0) - Math.max(0, data?.payback?.netAllTime ?? 0)
+                  )
+              )}
+            </span>
+          </div>
+        </div>
+
+        {/* 4. Current Amount After Payback */}
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+            <span>Current Amt After Payback</span>
+            <span className="p-1.5 rounded-lg bg-blue-50 text-blue-700">
+              <Wallet className="h-3.5 w-3.5" />
+            </span>
+          </div>
+          <div className="mt-2 mb-1">
+            <span
+              className={`text-xl font-black tracking-tight ${
+                (data?.summary?.currentAmountAfterPayback ?? 0) >= 0 ? 'text-slate-900' : 'text-rose-600'
+              }`}
+            >
+              {formatRupee(data?.summary?.currentAmountAfterPayback ?? 0)}
+            </span>
+          </div>
+          <div className="pt-2 border-t border-slate-100 flex justify-between text-[11px] text-slate-500">
+            <span>After Partner Dues:</span>
+            <span className="font-bold text-slate-800">
+              {formatRupee(data?.summary?.currentAmountAfterPartnerDues ?? 0)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Current Cash & UPI Balances */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="p-2.5 rounded-xl bg-sky-50 text-sky-700 border border-sky-200/60">
+              <Banknote className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Current Cash Amount</h3>
+              <p className="text-xl font-black text-slate-900 mt-0.5">
+                {formatRupee(data?.paymentBalances?.cash?.currentAmount ?? 0)}
+              </p>
+            </div>
+          </div>
+          <div className="text-right text-[11px] space-y-0.5">
+            <div className="text-slate-500">
+              Sales: <span className="font-bold text-emerald-700">{formatRupee(data?.paymentBalances?.cash?.sales ?? 0)}</span>
+            </div>
+            <div className="text-slate-500">
+              Expenses: <span className="font-bold text-rose-600">−{formatRupee(data?.paymentBalances?.cash?.expenses ?? 0)}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-xs flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <span className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200/60">
+              <Smartphone className="h-5 w-5" />
+            </span>
+            <div>
+              <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">Current UPI Amount</h3>
+              <p className="text-xl font-black text-slate-900 mt-0.5">
+                {formatRupee(data?.paymentBalances?.upi?.currentAmount ?? 0)}
+              </p>
+            </div>
+          </div>
+          <div className="text-right text-[11px] space-y-0.5">
+            <div className="text-slate-500">
+              Sales: <span className="font-bold text-emerald-700">{formatRupee(data?.paymentBalances?.upi?.sales ?? 0)}</span>
+            </div>
+            <div className="text-slate-500">
+              Expenses: <span className="font-bold text-rose-600">−{formatRupee(data?.paymentBalances?.upi?.expenses ?? 0)}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Payback Progress Bar & Estimated Balance Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Payback Progress Bar Card (2 cols) */}
@@ -146,6 +315,12 @@ export default function Partners() {
                     (data?.payback?.totalInvestment ?? 0) - Math.max(0, data?.payback?.netAllTime ?? 0)
                   )
                 )}
+              </span>
+            </div>
+            <div>
+              <span className="text-slate-400 font-medium block text-[11px]">Profit After Payback</span>
+              <span className="text-sm font-black text-emerald-700">
+                {formatRupee(data?.summary?.profitAfterPayback ?? data?.payback?.profitAfterPayback ?? 0)}
               </span>
             </div>
           </div>

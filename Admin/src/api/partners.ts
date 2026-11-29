@@ -21,12 +21,43 @@ export interface EstimatedRevenueBalance {
   note: string;
 }
 
+export interface PartnersSummary {
+  totalSales: number;
+  totalExpenses: number;
+  netProfitLoss: number;
+  isProfit: boolean;
+  totalInvestment: number;
+  remainingToPayback: number;
+  profitAfterPayback: number;
+  currentAmount: number;
+  totalStillOwed: number;
+  currentAmountAfterPartnerDues: number;
+  currentAmountAfterPayback: number;
+}
+
+export interface PaymentBalanceMethod {
+  sales: number;
+  expenses: number;
+  currentAmount: number;
+}
+
+export interface PartnersPaymentBalances {
+  cash: PaymentBalanceMethod;
+  upi: PaymentBalanceMethod;
+  totalReimbursed: number;
+  combinedAfterSettlements: number;
+}
+
 export interface PartnersDashboardResponse {
+  summary?: PartnersSummary;
+  paymentBalances?: PartnersPaymentBalances;
   payback: {
     ratio: number;
     percentage: number;
     netAllTime: number;
     totalInvestment: number;
+    remainingToPayback?: number;
+    profitAfterPayback?: number;
   };
   partners: PartnerBalance[];
   estimatedRevenueBalance: EstimatedRevenueBalance;

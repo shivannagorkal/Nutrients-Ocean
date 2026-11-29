@@ -2,9 +2,9 @@ import React, { useEffect, useState } from 'react';
 import Drawer from './Drawer';
 import { useMetadata } from '../api/meta';
 import { useCreateExpense, useUpdateExpense, useCreateExpenseBill, ExpenseRecord } from '../api/expenses';
+import { getTodayISTDate } from '../api/today';
 import { useAuth } from '../context/AuthContext';
-import { format } from 'date-fns';
-import { AlertCircle, CheckCircle2, Plus, Trash2, Receipt } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Plus, Trash2, Receipt, Store } from 'lucide-react';
 
 interface ExpenseLineItem {
   id: string;
@@ -18,6 +18,7 @@ interface ExpenseDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   initialData?: ExpenseRecord | null;
+  defaultDate?: string;
   onSuccessToast?: (msg: string) => void;
 }
 
@@ -25,6 +26,7 @@ export default function ExpenseDrawer({
   isOpen,
   onClose,
   initialData,
+  defaultDate,
   onSuccessToast,
 }: ExpenseDrawerProps) {
   const { user } = useAuth();
@@ -33,7 +35,7 @@ export default function ExpenseDrawer({
   const updateExpenseMutation = useUpdateExpense();
   const createExpenseBillMutation = useCreateExpenseBill();
 
-  const todayIST = format(new Date(), 'yyyy-MM-dd');
+  const todayIST = defaultDate || getTodayISTDate();
 
   // Header State
   const [expenseDate, setExpenseDate] = useState(todayIST);
@@ -42,6 +44,8 @@ export default function ExpenseDrawer({
   );
   const [paymentMethod, setPaymentMethod] = useState<'UPI' | 'Cash' | 'Personal Payment'>('UPI');
   const [paidBy, setPaidBy] = useState('');
+  const [vendorName, setVendorName] = useState('');
+  const [receiptTotal, setReceiptTotal] = useState<string>('');
   const [billNotes, setBillNotes] = useState('');
 
   // Multi-Item Lines
@@ -64,6 +68,8 @@ export default function ExpenseDrawer({
       setExpenseType(initialData.expense_type);
       setPaymentMethod(initialData.payment_method);
       setPaidBy(initialData.paid_by);
+      setVendorName('');
+      setReceiptTotal('');
       setBillNotes(initialData.notes || '');
 
       setItems([
@@ -71,7 +77,7 @@ export default function ExpenseDrawer({
           id: initialData.id,
           category_id: initialData.category_id,
           description: initialData.description,
-          amount: initialData.amount,
+          amount: Number(initialData.amount) || 0,
           notes: initialData.notes || '',
         },
       ]);
@@ -80,6 +86,8 @@ export default function ExpenseDrawer({
       setExpenseDate(todayIST);
       setExpenseType('Regular Business Expense');
       setPaymentMethod('UPI');
+      setVendorName('');
+      setReceiptTotal('');
       setBillNotes('');
 
       const userMember = meta?.members.find((m) => m.name === user?.member);
@@ -152,8 +160,36 @@ export default function ExpenseDrawer({
     );
   };
 
-  // Compute bill total
+  // Compute bill total & optional receipt reconciliation
   const billTotal = items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+  const parsedReceiptTotal = parseFloat(receiptTotal);
+  const hasReceiptTarget = !isNaN(parsedReceiptTotal) && parsedReceiptTotal > 0;
+  const remainingAmount = hasReceiptTarget ? Math.round((parsedReceiptTotal - billTotal) * 100) / 100 : 0;
+
+  // Group totals by category for quick verification
+  const categoryBreakdown = items.reduce<Array<{ name: string; total: number }>>((acc, it) => {
+    const amt = Number(it.amount) || 0;
+    if (amt <= 0) return acc;
+    const catName = meta?.categories.find((c) => c.id === it.category_id)?.name || 'Other';
+    const existing = acc.find((x) => x.name === catName);
+    if (existing) {
+      existing.total += amt;
+    } else {
+      acc.push({ name: catName, total: amt });
+    }
+    return acc;
+  }, []);
+
+  const handleFillRemaining = (index: number) => {
+    if (!hasReceiptTarget || remainingAmount <= 0) return;
+    setItems((prev) =>
+      prev.map((it, idx) =>
+        idx === index
+          ? { ...it, amount: Math.round(((Number(it.amount) || 0) + remainingAmount) * 100) / 100 }
+          : it
+      )
+    );
+  };
 
   // Form submit
   const handleSubmit = async (e: React.FormEvent) => {
@@ -208,12 +244,19 @@ export default function ExpenseDrawer({
         onClose();
       } else {
         // Multi-line expense bill
+        const combinedBillNotes = [
+          vendorName.trim() ? `Store: ${vendorName.trim()}` : '',
+          billNotes.trim(),
+        ]
+          .filter(Boolean)
+          .join(' • ');
+
         const payload = {
           expense_date: expenseDate,
           expense_type: expenseType,
           payment_method: paymentMethod,
           paid_by: paidBy,
-          notes: billNotes.trim() || null,
+          notes: combinedBillNotes || null,
           items: items.map((it) => ({
             category_id: it.category_id,
             description: it.description.trim(),
@@ -228,6 +271,8 @@ export default function ExpenseDrawer({
 
         if (addAnother) {
           setSuccessMessage(receiptMsg + '. Ready for next entry.');
+          setVendorName('');
+          setReceiptTotal('');
           setBillNotes('');
           const defaultCategory = meta?.categories[0];
           setItems([
@@ -258,7 +303,8 @@ export default function ExpenseDrawer({
       subtitle={initialData ? `ID: ${initialData.id.slice(0, 8)}...` : 'Multi-Line Expense Entry'}
       width="max-w-lg"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit}>
+        <fieldset disabled={isSubmitting} className="space-y-4 disabled:opacity-75 disabled:pointer-events-none">
         {errorMessage && (
           <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs flex items-center gap-2 border border-red-200">
             <AlertCircle className="h-4 w-4 flex-shrink-0" />
@@ -333,6 +379,38 @@ export default function ExpenseDrawer({
             </select>
           </div>
         </div>
+
+        {/* Store / Mart & Optional Receipt Total */}
+        {!initialData && (
+          <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50/80 rounded-xl border border-slate-200">
+            <div>
+              <label className="text-[11px] font-bold text-slate-600 mb-1 flex items-center gap-1">
+                <Store className="h-3 w-3 text-slate-400" /> Store / Mart (Optional)
+              </label>
+              <input
+                type="text"
+                value={vendorName}
+                onChange={(e) => setVendorName(e.target.value)}
+                placeholder="e.g. D-Mart, More, Reliance"
+                className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                Receipt Total ₹ (Optional)
+              </label>
+              <input
+                type="number"
+                step="any"
+                value={receiptTotal}
+                onChange={(e) => setReceiptTotal(e.target.value)}
+                placeholder="e.g. 1500.00"
+                className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-emerald-500 font-semibold"
+              />
+            </div>
+          </div>
+        )}
 
         {/* Dynamic Expense Line Items */}
         <div>
@@ -416,6 +494,15 @@ export default function ExpenseDrawer({
                         required
                       />
                     </div>
+                    {hasReceiptTarget && remainingAmount > 0 && idx === items.length - 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleFillRemaining(idx)}
+                        className="mt-1 text-[10px] font-bold text-emerald-700 hover:text-emerald-800 underline"
+                      >
+                        + Fill ₹{remainingAmount.toFixed(2)}
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -445,13 +532,45 @@ export default function ExpenseDrawer({
           />
         </div>
 
-        {/* Sticky Action Footer on Mobile */}
-        <div className="sticky bottom-0 bg-white/95 backdrop-blur-xs pt-3 pb-1 border-t border-slate-100 -mx-5 px-5 sm:-mx-6 sm:px-6 shadow-xs">
+        {/* Category Breakdown & Action Footer (scrolls with form) */}
+        <div className="pt-3 pb-1 border-t border-slate-100">
+          {categoryBreakdown.length > 0 && !initialData && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2">
+              {categoryBreakdown.map((cat) => (
+                <span
+                  key={cat.name}
+                  className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200"
+                >
+                  {cat.name}: ₹{cat.total.toFixed(2)}
+                </span>
+              ))}
+            </div>
+          )}
+
           <div className="p-3 bg-slate-100/90 rounded-xl border border-slate-200 flex items-center justify-between mb-2.5">
             <div>
               <span className="text-xs text-slate-500 font-medium">Bill Total</span>
-              <div className="text-xs font-bold text-slate-700">
-                {items.length} expense line{items.length > 1 ? 's' : ''}
+              <div className="text-xs font-bold text-slate-700 flex items-center gap-2 flex-wrap">
+                <span>
+                  {items.length} expense line{items.length > 1 ? 's' : ''}
+                </span>
+                {hasReceiptTarget && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      remainingAmount === 0
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : remainingAmount > 0
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-rose-100 text-rose-800'
+                    }`}
+                  >
+                    {remainingAmount === 0
+                      ? 'Matched Receipt'
+                      : remainingAmount > 0
+                      ? `₹${remainingAmount.toFixed(2)} remaining`
+                      : `₹${Math.abs(remainingAmount).toFixed(2)} over`}
+                  </span>
+                )}
               </div>
             </div>
             <div className="text-right">
@@ -492,6 +611,7 @@ export default function ExpenseDrawer({
             )}
           </button>
         </div>
+        </fieldset>
       </form>
     </Drawer>
   );

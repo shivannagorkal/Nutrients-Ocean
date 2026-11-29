@@ -22,6 +22,10 @@ export function errorHandler(err, req, res, next) {
     statusCode = 400;
     code = 'FOREIGN_KEY_VIOLATION';
     message = err.detail || 'Referenced record does not exist';
+  } else if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT'].includes(err.code)) {
+    statusCode = 503;
+    code = 'DATABASE_UNAVAILABLE';
+    message = 'Database is temporarily unreachable. Please check your internet connection and try again.';
   }
 
   if (process.env.NODE_ENV !== 'test' && statusCode === 500) {

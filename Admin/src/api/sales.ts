@@ -149,6 +149,24 @@ export function useCreateSaleOrder() {
       queryClient.invalidateQueries({ queryKey: ['sales-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
       queryClient.invalidateQueries({ queryKey: ['overview'] });
+      queryClient.invalidateQueries({ queryKey: ['partners'] });
+    },
+  });
+}
+
+export function useCreateSaleOrdersBatch() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (orders: CreateSaleOrderPayload[]) => {
+      const res: any = await api.post('/sales/orders/batch', { orders });
+      return res;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
+      queryClient.invalidateQueries({ queryKey: ['partners'] });
     },
   });
 }

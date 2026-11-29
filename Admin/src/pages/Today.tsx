@@ -902,6 +902,7 @@ export default function Today() {
           setSaleToEdit(null);
         }}
         initialData={saleToEdit}
+        defaultDate={selectedDate}
         onSuccessToast={showToast}
       />
       <ExpenseDrawer
@@ -911,6 +912,7 @@ export default function Today() {
           setExpenseToEdit(null);
         }}
         initialData={expenseToEdit}
+        defaultDate={selectedDate}
         onSuccessToast={showToast}
       />
 

@@ -39,6 +39,22 @@ pool.on('error', (err) => {
   console.error('Unexpected error on idle PostgreSQL client:', err.message || err);
 });
 
+const PRE_CONNECT_TRANSIENT_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED']);
+
+// Retry pool.query once on pre-connect DNS/network blips (safe because no query reached the DB)
+const originalPoolQuery = pool.query.bind(pool);
+pool.query = async (...args) => {
+  try {
+    return await originalPoolQuery(...args);
+  } catch (err) {
+    if (err && PRE_CONNECT_TRANSIENT_CODES.has(err.code)) {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return await originalPoolQuery(...args);
+    }
+    throw err;
+  }
+};
+
 /**
  * Execute parameterized query safely
  * @param {string} text - SQL query with $1, $2 parameters
