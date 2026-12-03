@@ -17,9 +17,9 @@ const siteData = {
 
   contact: {
     phoneDisplay: "+91 70199 93154",
-    phoneRaw: "+919482705834",
+    phoneRaw: "917019993154",
     whatsappNumber: "917019993154",
-    enquiryPhones: ["9482705834", "7019993154", "8073176142"],
+    enquiryPhones: ["7019993154", "9482705834", "8073176142"],
     email: "support@fitmitra.in",
   },
 
