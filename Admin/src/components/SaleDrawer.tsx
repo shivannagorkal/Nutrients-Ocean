@@ -3,13 +3,16 @@ import Drawer from './Drawer';
 import { useMetadata } from '../api/meta';
 import {
   useUpdateSale,
+  useUpdateSaleOrder,
   useCreateSaleOrder,
   useCreateSaleOrdersBatch,
   SaleRecord,
+  SaleOrderGroup,
+  CreateSaleOrderPayload,
 } from '../api/sales';
 import { getTodayISTDate } from '../api/today';
 import { useAuth } from '../context/AuthContext';
-import { AlertCircle, CheckCircle2, Plus, Minus, Trash2, ShoppingBag, User, Layers } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Plus, Minus, Trash2, ShoppingBag, User, Layers, Truck } from 'lucide-react';
 
 interface OrderLineItem {
   id: string;
@@ -26,6 +29,9 @@ interface OrderEntry {
   received_by: string;
   customer_name: string;
   customer_phone: string;
+  is_delivery: boolean;
+  delivery_fee: number;
+  tip_amount: number;
   notes: string;
   items: OrderLineItem[];
 }
@@ -34,6 +40,7 @@ interface SaleDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   initialData?: SaleRecord | null;
+  initialOrder?: SaleOrderGroup | null;
   defaultDate?: string;
   onSuccessToast?: (msg: string) => void;
 }
@@ -42,14 +49,20 @@ export default function SaleDrawer({
   isOpen,
   onClose,
   initialData,
+  initialOrder,
   defaultDate,
   onSuccessToast,
 }: SaleDrawerProps) {
   const { user } = useAuth();
   const { data: meta } = useMetadata();
   const updateSaleMutation = useUpdateSale();
+  const updateSaleOrderMutation = useUpdateSaleOrder();
   const createSaleOrderMutation = useCreateSaleOrder();
   const createSaleOrdersBatchMutation = useCreateSaleOrdersBatch();
+
+  const isEditingSingle = Boolean(initialData && !initialOrder);
+  const isEditingOrder = Boolean(initialOrder);
+  const isEditing = isEditingSingle || isEditingOrder;
 
   const todayIST = defaultDate || getTodayISTDate();
 
@@ -80,6 +93,9 @@ export default function SaleDrawer({
       received_by: userMember ? userMember.id : meta?.members[0]?.id || '',
       customer_name: '',
       customer_phone: '',
+      is_delivery: false,
+      delivery_fee: 0,
+      tip_amount: 0,
       notes: '',
       items: [createEmptyItem(`${seed}-1`)],
     };
@@ -92,8 +108,35 @@ export default function SaleDrawer({
     setSuccessMessage('');
     setIsSubmitting(false);
 
-    if (initialData) {
+    if (initialOrder) {
+      setSaleDate(initialOrder.sale_date ? String(initialOrder.sale_date).slice(0, 10) : todayIST);
+      const dFee = Number(initialOrder.delivery_fee) || 0;
+      const tAmt = Number(initialOrder.tip_amount) || 0;
+      setOrders([
+        {
+          id: initialOrder.orderKey,
+          payment_method: initialOrder.payment_method,
+          received_by: initialOrder.received_by,
+          customer_name: initialOrder.customer_name || '',
+          customer_phone: initialOrder.customer_phone || '',
+          is_delivery: dFee > 0,
+          delivery_fee: dFee,
+          tip_amount: tAmt,
+          notes: initialOrder.notes || '',
+          items: initialOrder.items.map((it) => ({
+            id: it.id,
+            product_id: it.product_id,
+            quantity: Number(it.quantity) || 1,
+            price_per_item: Number(it.price_per_item) || 0,
+            total_amount: Number(it.total_amount) || 0,
+            notes: it.notes || '',
+          })),
+        },
+      ]);
+    } else if (initialData) {
       setSaleDate(initialData.sale_date ? String(initialData.sale_date).slice(0, 10) : todayIST);
+      const dFee = Number(initialData.delivery_fee) || 0;
+      const tAmt = Number(initialData.tip_amount) || 0;
       setOrders([
         {
           id: initialData.id,
@@ -101,6 +144,9 @@ export default function SaleDrawer({
           received_by: initialData.received_by,
           customer_name: initialData.customer_name || '',
           customer_phone: initialData.customer_phone || '',
+          is_delivery: dFee > 0,
+          delivery_fee: dFee,
+          tip_amount: tAmt,
           notes: initialData.notes || '',
           items: [
             {
@@ -118,7 +164,7 @@ export default function SaleDrawer({
       setSaleDate(todayIST);
       setOrders([createEmptyOrder(`${Date.now()}-1`)]);
     }
-  }, [initialData, isOpen, meta, user, todayIST]);
+  }, [initialData, initialOrder, isOpen, meta, user, todayIST]);
 
   const handleAddOrder = () => {
     const lastOrder = orders[orders.length - 1];
@@ -244,7 +290,11 @@ export default function SaleDrawer({
   };
 
   const grandTotal = orders.reduce(
-    (sum, ord) => sum + ord.items.reduce((s, it) => s + (Number(it.total_amount) || 0), 0),
+    (sum, ord) =>
+      sum +
+      ord.items.reduce((s, it) => s + (Number(it.total_amount) || 0), 0) +
+      (ord.is_delivery ? Number(ord.delivery_fee) || 0 : 0) +
+      (Number(ord.tip_amount) || 0),
     0
   );
   const totalItems = orders.reduce((sum, ord) => sum + ord.items.length, 0);
@@ -290,7 +340,56 @@ export default function SaleDrawer({
 
     setIsSubmitting(true);
     try {
-      if (initialData) {
+      if (isEditingOrder && initialOrder) {
+        const ord = orders[0];
+        const deliveryFee = ord.is_delivery ? Math.max(0, Number(ord.delivery_fee) || 0) : 0;
+        const tipAmount = Math.max(0, Number(ord.tip_amount) || 0);
+
+        if (initialOrder.order_group_id) {
+          const payload: CreateSaleOrderPayload = {
+            sale_date: saleDate,
+            payment_method: ord.payment_method,
+            received_by: ord.received_by,
+            customer_name: ord.customer_name.trim() || null,
+            customer_phone: ord.customer_phone.trim() || null,
+            delivery_fee: deliveryFee,
+            tip_amount: tipAmount,
+            notes: ord.notes.trim() || null,
+            items: ord.items.map((it) => ({
+              product_id: it.product_id,
+              quantity: Number(it.quantity),
+              price_per_item: Number(it.price_per_item),
+              total_amount: Number(it.total_amount),
+              notes: it.notes || null,
+            })),
+          };
+          await updateSaleOrderMutation.mutateAsync({
+            orderGroupId: initialOrder.order_group_id,
+            data: payload,
+          });
+          onSuccessToast?.('Order updated successfully');
+          onClose();
+        } else {
+          const item = ord.items[0];
+          const payload = {
+            sale_date: saleDate,
+            product_id: item.product_id,
+            quantity: Number(item.quantity),
+            price_per_item: Number(item.price_per_item),
+            total_amount: Number(item.total_amount),
+            payment_method: ord.payment_method,
+            received_by: ord.received_by,
+            customer_name: ord.customer_name.trim() || null,
+            customer_phone: ord.customer_phone.trim() || null,
+            delivery_fee: deliveryFee,
+            tip_amount: tipAmount,
+            notes: item.notes || ord.notes || null,
+          };
+          await updateSaleMutation.mutateAsync({ id: initialOrder.items[0].id, data: payload });
+          onSuccessToast?.('Sale record updated successfully');
+          onClose();
+        }
+      } else if (isEditingSingle && initialData) {
         const ord = orders[0];
         const item = ord.items[0];
         const payload = {
@@ -303,6 +402,8 @@ export default function SaleDrawer({
           received_by: ord.received_by,
           customer_name: ord.customer_name.trim() || null,
           customer_phone: ord.customer_phone.trim() || null,
+          delivery_fee: ord.is_delivery ? Math.max(0, Number(ord.delivery_fee) || 0) : 0,
+          tip_amount: Math.max(0, Number(ord.tip_amount) || 0),
           notes: item.notes || ord.notes || null,
         };
         await updateSaleMutation.mutateAsync({ id: initialData.id, data: payload });
@@ -315,6 +416,8 @@ export default function SaleDrawer({
           received_by: ord.received_by,
           customer_name: ord.customer_name.trim() || null,
           customer_phone: ord.customer_phone.trim() || null,
+          delivery_fee: ord.is_delivery ? Math.max(0, Number(ord.delivery_fee) || 0) : 0,
+          tip_amount: Math.max(0, Number(ord.tip_amount) || 0),
           notes: ord.notes.trim() || null,
           items: ord.items.map((it) => ({
             product_id: it.product_id,
@@ -354,10 +457,18 @@ export default function SaleDrawer({
     <Drawer
       isOpen={isOpen}
       onClose={onClose}
-      title={initialData ? 'Edit Sale Record' : 'Record Stall Order(s)'}
+      title={
+        isEditingOrder
+          ? `Edit Order${initialOrder?.receipt_number ? ` #${initialOrder.receipt_number}` : ''}`
+          : isEditingSingle
+          ? 'Edit Sale Record'
+          : 'Record Stall Order(s)'
+      }
       subtitle={
-        initialData
-          ? `ID: ${initialData.id.slice(0, 8)}...`
+        isEditingOrder
+          ? `${initialOrder?.items.length || 1} item(s)`
+          : isEditingSingle
+          ? `ID: ${initialData!.id.slice(0, 8)}...`
           : 'Single or Simultaneous Multi-Order Entry'
       }
       width="max-w-xl"
@@ -390,7 +501,7 @@ export default function SaleDrawer({
               required
             />
           </div>
-          {!initialData && (
+          {!isEditing && (
             <button
               type="button"
               onClick={handleAddOrder}
@@ -404,10 +515,13 @@ export default function SaleDrawer({
         {/* Orders List */}
         <div className="space-y-4">
           {orders.map((ord, orderIndex) => {
-            const orderSubtotal = ord.items.reduce(
+            const orderItemsSubtotal = ord.items.reduce(
               (sum, it) => sum + (Number(it.total_amount) || 0),
               0
             );
+            const orderDeliveryFee = ord.is_delivery ? Number(ord.delivery_fee) || 0 : 0;
+            const orderTip = Number(ord.tip_amount) || 0;
+            const orderSubtotal = orderItemsSubtotal + orderDeliveryFee + orderTip;
             const orderUnits = ord.items.reduce(
               (sum, it) => sum + (Number(it.quantity) || 0),
               0
@@ -423,7 +537,7 @@ export default function SaleDrawer({
                 }`}
               >
                 {/* Order Card Header (shown clearly when multi-order or always for clarity) */}
-                {!initialData && (
+                {!isEditing && (
                   <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                     <div className="flex items-center gap-2">
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-black bg-slate-900 text-white">
@@ -534,7 +648,7 @@ export default function SaleDrawer({
                       <ShoppingBag className="h-3.5 w-3.5 text-emerald-600" />
                       Order Items ({ord.items.length})
                     </label>
-                    {!initialData && (
+                    {!isEditingSingle && (
                       <button
                         type="button"
                         onClick={() => handleAddItem(orderIndex)}
@@ -578,7 +692,7 @@ export default function SaleDrawer({
                               </select>
                             </div>
 
-                            {ord.items.length > 1 && !initialData && (
+                            {ord.items.length > 1 && !isEditingSingle && (
                               <button
                                 type="button"
                                 onClick={() => handleRemoveItem(orderIndex, itemIdx)}
@@ -669,7 +783,7 @@ export default function SaleDrawer({
                     })}
                   </div>
 
-                  {!initialData && (
+                  {!isEditingSingle && (
                     <button
                       type="button"
                       onClick={() => handleAddItem(orderIndex)}
@@ -678,6 +792,81 @@ export default function SaleDrawer({
                       <Plus className="h-3.5 w-3.5" /> Add Another Item to Order #{orderIndex + 1}
                     </button>
                   )}
+                </div>
+
+                {/* Delivery Fee & Tip (Optional) */}
+                <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={ord.is_delivery}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setOrders((prev) =>
+                            prev.map((o, idx) =>
+                              idx === orderIndex
+                                ? { ...o, is_delivery: checked, delivery_fee: checked ? o.delivery_fee : 0 }
+                                : o
+                            )
+                          );
+                        }}
+                        className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <Truck className="h-3.5 w-3.5 text-slate-500" />
+                      <span>Online / Delivery Order</span>
+                    </label>
+                    {(orderDeliveryFee > 0 || orderTip > 0) && (
+                      <span className="text-[11px] font-bold text-emerald-700">
+                        Total: ₹{orderSubtotal.toFixed(2)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {ord.is_delivery && (
+                      <div>
+                        <span className="text-[10px] text-slate-500 font-medium block mb-0.5">
+                          Delivery Fee (₹)
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={ord.delivery_fee || ''}
+                          onChange={(e) =>
+                            updateOrderField(
+                              orderIndex,
+                              'delivery_fee',
+                              Math.max(0, parseFloat(e.target.value) || 0)
+                            )
+                          }
+                          placeholder="0"
+                          className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                        />
+                      </div>
+                    )}
+                    <div className={ord.is_delivery ? '' : 'col-span-2'}>
+                      <span className="text-[10px] text-slate-500 font-medium block mb-0.5">
+                        Tip (₹) (Optional)
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={ord.tip_amount || ''}
+                        onChange={(e) =>
+                          updateOrderField(
+                            orderIndex,
+                            'tip_amount',
+                            Math.max(0, parseFloat(e.target.value) || 0)
+                          )
+                        }
+                        placeholder="0"
+                        className="w-full text-xs px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg font-semibold focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 {/* Order Notes */}
@@ -695,7 +884,7 @@ export default function SaleDrawer({
           })}
         </div>
 
-        {!initialData && (
+        {!isEditing && (
           <button
             type="button"
             onClick={handleAddOrder}
@@ -723,7 +912,7 @@ export default function SaleDrawer({
             </div>
           </div>
 
-          {!initialData && (
+          {!isEditing && (
             <div className="flex items-center gap-2 mb-2.5">
               <input
                 type="checkbox"
@@ -748,7 +937,9 @@ export default function SaleDrawer({
           >
             {isSubmitting
               ? 'Saving...'
-              : initialData
+              : isEditingOrder
+              ? `Update Order (${totalItems} item${totalItems > 1 ? 's' : ''}) • ₹${grandTotal.toFixed(2)}`
+              : isEditingSingle
               ? `Update Sale • ₹${grandTotal.toFixed(2)}`
               : orders.length > 1
               ? `Save ${orders.length} Orders (${totalItems} items) • ₹${grandTotal.toFixed(2)}`

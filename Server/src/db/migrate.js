@@ -35,6 +35,7 @@ export async function migrate({ dropLegacy = false } = {}) {
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         name VARCHAR(255) NOT NULL UNIQUE,
         email VARCHAR(255),
+        role VARCHAR(50) NOT NULL DEFAULT 'Partner',
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
@@ -78,6 +79,12 @@ export async function migrate({ dropLegacy = false } = {}) {
         is_mixed BOOLEAN NOT NULL DEFAULT false,
         source VARCHAR(20) NOT NULL DEFAULT 'app' CHECK (source IN ('app', 'import')),
         import_row_ref VARCHAR(255),
+        order_group_id UUID DEFAULT NULL,
+        receipt_number VARCHAR(50) DEFAULT NULL,
+        customer_name VARCHAR(255) DEFAULT NULL,
+        customer_phone VARCHAR(20) DEFAULT NULL,
+        delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+        tip_amount NUMERIC(12,2) NOT NULL DEFAULT 0.00,
         created_by VARCHAR(255),
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -136,6 +143,17 @@ export async function migrate({ dropLegacy = false } = {}) {
         after JSONB,
         at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+    `);
+
+    // Ensure incremental members & sales columns exist on existing databases
+    await client.query(`
+      ALTER TABLE members ADD COLUMN IF NOT EXISTS role VARCHAR(50) NOT NULL DEFAULT 'Partner';
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS order_group_id UUID DEFAULT NULL;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50) DEFAULT NULL;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255) DEFAULT NULL;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(20) DEFAULT NULL;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS delivery_fee NUMERIC(12,2) NOT NULL DEFAULT 0.00;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS tip_amount NUMERIC(12,2) NOT NULL DEFAULT 0.00;
     `);
 
     // Indexes

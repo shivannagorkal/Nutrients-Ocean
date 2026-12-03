@@ -6,6 +6,7 @@ import {
   Minus,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Calendar,
   AlertCircle,
   Pencil,
@@ -16,6 +17,7 @@ import {
   User,
   ShoppingBag,
   Info,
+  Truck,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import {
@@ -28,7 +30,7 @@ import {
 } from 'recharts';
 
 import { useToday, getTodayISTDate, MetricComparison } from '../api/today';
-import { useDeleteSale, SaleRecord } from '../api/sales';
+import { useDeleteSale, useDeleteSaleOrder, SaleRecord, SaleOrderGroup } from '../api/sales';
 import { useDeleteExpense, ExpenseRecord } from '../api/expenses';
 import { formatRupee, formatDate } from '../lib/format';
 import { CardSkeleton, TableSkeleton, ChartSkeleton } from '../components/Skeleton';
@@ -40,6 +42,48 @@ function offsetDateStr(dateStr: string, days: number): string {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   return dt.toISOString().slice(0, 10);
+}
+
+function groupSalesIntoOrders(sales: SaleRecord[] = []): SaleOrderGroup[] {
+  const orderMap = new Map<string, SaleOrderGroup>();
+
+  for (const sale of sales) {
+    const key = sale.order_group_id || sale.id;
+    const lineAmount = Number(sale.total_amount) || 0;
+    const qty = Number(sale.quantity) || 0;
+
+    if (!orderMap.has(key)) {
+      const deliveryFee = Number(sale.delivery_fee) || 0;
+      const tipAmount = Number(sale.tip_amount) || 0;
+      orderMap.set(key, {
+        orderKey: key,
+        order_group_id: sale.order_group_id || null,
+        receipt_number: sale.receipt_number || null,
+        timestamp: sale.timestamp,
+        sale_date: sale.sale_date,
+        payment_method: sale.payment_method,
+        received_by: sale.received_by,
+        received_by_name: sale.received_by_name,
+        customer_name: sale.customer_name || null,
+        customer_phone: sale.customer_phone || null,
+        notes: sale.notes || null,
+        delivery_fee: deliveryFee,
+        tip_amount: tipAmount,
+        items_subtotal: 0,
+        total_amount: deliveryFee + tipAmount,
+        total_quantity: 0,
+        items: [],
+      });
+    }
+
+    const group = orderMap.get(key)!;
+    group.items.push(sale);
+    group.items_subtotal += lineAmount;
+    group.total_amount += lineAmount;
+    group.total_quantity += qty;
+  }
+
+  return Array.from(orderMap.values());
 }
 
 function ComparisonChip({
@@ -102,12 +146,14 @@ export default function Today() {
   const [saleDrawerOpen, setSaleDrawerOpen] = useState(false);
   const [expenseDrawerOpen, setExpenseDrawerOpen] = useState(false);
   const [saleToEdit, setSaleToEdit] = useState<SaleRecord | null>(null);
+  const [saleOrderToEdit, setSaleOrderToEdit] = useState<SaleOrderGroup | null>(null);
   const [expenseToEdit, setExpenseToEdit] = useState<ExpenseRecord | null>(null);
+  const [expandedOrders, setExpandedOrders] = useState<Record<string, boolean>>({});
 
   // Delete State
   const [deleteConfirm, setDeleteConfirm] = useState<{
     isOpen: boolean;
-    type: 'sale' | 'expense';
+    type: 'sale' | 'order' | 'expense';
     id: string;
     label: string;
   }>({
@@ -127,7 +173,26 @@ export default function Today() {
   // Queries & Mutations
   const { data, isLoading, isError, error, refetch } = useToday(selectedDate);
   const deleteSaleMutation = useDeleteSale();
+  const deleteSaleOrderMutation = useDeleteSaleOrder();
   const deleteExpenseMutation = useDeleteExpense();
+
+  const saleOrders = React.useMemo(() => groupSalesIntoOrders(data?.sales || []), [data?.sales]);
+  const allExpanded =
+    saleOrders.length > 0 && saleOrders.every((ord) => Boolean(expandedOrders[ord.orderKey]));
+
+  const toggleOrderExpand = (orderKey: string) => {
+    setExpandedOrders((prev) => ({ ...prev, [orderKey]: !prev[orderKey] }));
+  };
+
+  const toggleExpandAll = () => {
+    if (allExpanded) {
+      setExpandedOrders({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const ord of saleOrders) next[ord.orderKey] = true;
+      setExpandedOrders(next);
+    }
+  };
 
   const isToday = selectedDate === todayIST;
 
@@ -143,8 +208,9 @@ export default function Today() {
     setSelectedDate(todayIST);
   };
 
-  const handleOpenSaleEdit = (sale: SaleRecord) => {
-    setSaleToEdit(sale);
+  const handleOpenOrderEdit = (order: SaleOrderGroup) => {
+    setSaleToEdit(null);
+    setSaleOrderToEdit(order);
     setSaleDrawerOpen(true);
   };
 
@@ -155,9 +221,12 @@ export default function Today() {
 
   const handleDeleteConfirm = async () => {
     try {
-      if (deleteConfirm.type === 'sale') {
+      if (deleteConfirm.type === 'order') {
+        await deleteSaleOrderMutation.mutateAsync(deleteConfirm.id);
+        showToast('Order deleted successfully');
+      } else if (deleteConfirm.type === 'sale') {
         await deleteSaleMutation.mutateAsync(deleteConfirm.id);
-        showToast('Sale deleted successfully');
+        showToast('Sale item deleted successfully');
       } else {
         await deleteExpenseMutation.mutateAsync(deleteConfirm.id);
         showToast('Expense deleted successfully');
@@ -651,7 +720,7 @@ export default function Today() {
                     : 'bg-slate-200 text-slate-600'
                 }`}
               >
-                {data?.sales?.length || 0}
+                {saleOrders.length}
               </span>
             </button>
             <button
@@ -675,8 +744,19 @@ export default function Today() {
             </button>
           </div>
 
-          <div className="text-xs text-slate-400 font-medium">
-            Showing records for <span className="font-semibold text-slate-700">{selectedDate}</span>
+          <div className="flex items-center gap-3">
+            {activeTab === 'sales' && saleOrders.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleExpandAll}
+                className="px-2.5 py-1 text-[11px] font-bold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition"
+              >
+                {allExpanded ? 'Collapse All' : 'Expand All'}
+              </button>
+            )}
+            <div className="text-xs text-slate-400 font-medium">
+              Showing records for <span className="font-semibold text-slate-700">{selectedDate}</span>
+            </div>
           </div>
         </div>
 
@@ -686,104 +766,226 @@ export default function Today() {
             <TableSkeleton rows={5} cols={6} />
           </div>
         ) : activeTab === 'sales' ? (
-          // Sales Table
-          !data?.sales || data.sales.length === 0 ? (
+          // Orders & Nested Items View
+          saleOrders.length === 0 ? (
             <div className="py-16 text-center text-xs text-slate-400 font-medium">
               No sales recorded for this date.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="bg-slate-50/70 border-b border-slate-100 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-                    <th className="py-3 px-4">Time</th>
-                    <th className="py-3 px-4">Product</th>
-                    <th className="py-3 px-4 text-center">Qty</th>
-                    <th className="py-3 px-4 text-right">Total Amount</th>
-                    <th className="py-3 px-4 text-center">Payment</th>
-                    <th className="py-3 px-4">Received By</th>
-                    <th className="py-3 px-4">Notes</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {data.sales.map((sale) => (
-                    <tr key={sale.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3 px-4 text-slate-400 font-medium whitespace-nowrap">
-                        {sale.timestamp ? format(new Date(sale.timestamp), 'hh:mm a') : '-'}
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-slate-800">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span>{sale.product_name || 'Product'}</span>
-                          {sale.is_mixed && (
-                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                              Mixed
-                            </span>
-                          )}
-                          {sale.receipt_number && (
-                            <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              {sale.receipt_number}
-                            </span>
-                          )}
-                        </div>
-                        {(sale.customer_name || sale.customer_phone) && (
-                          <div className="text-[10px] text-slate-400 font-normal mt-0.5">
-                            {sale.customer_name || 'Walk-in'} {sale.customer_phone ? `(${sale.customer_phone})` : ''}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-center font-semibold text-slate-700">
-                        {sale.quantity}
-                      </td>
-                      <td className="py-3 px-4 text-right font-black text-slate-900">
-                        {formatRupee(sale.total_amount)}
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            sale.payment_method === 'UPI'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
-                              : 'bg-sky-50 text-sky-700 border border-sky-200/60'
-                          }`}
+            <div className="divide-y divide-slate-100">
+              {saleOrders.map((order) => {
+                const isExpanded = Boolean(expandedOrders[order.orderKey]);
+                const itemSummary = order.items
+                  .map((it) => `${it.product_name || 'Product'} ×${it.quantity}`)
+                  .join(', ');
+
+                return (
+                  <div key={order.orderKey} className="bg-white">
+                    {/* Order Header Row */}
+                    <div
+                      onClick={() => toggleOrderExpand(order.orderKey)}
+                      className="p-4 hover:bg-slate-50/80 transition cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleOrderExpand(order.orderKey);
+                          }}
+                          className="mt-0.5 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"
+                          title={isExpanded ? 'Collapse items' : 'Expand items'}
                         >
-                          {sale.payment_method}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-slate-700 font-medium whitespace-nowrap">
-                        {sale.received_by_name || '-'}
-                      </td>
-                      <td className="py-3 px-4 text-slate-500 font-medium max-w-xs truncate">
-                        {sale.notes || '-'}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            onClick={() => handleOpenSaleEdit(sale)}
-                            title="Edit Sale"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={() =>
-                              setDeleteConfirm({
-                                isOpen: true,
-                                type: 'sale',
-                                id: sale.id,
-                                label: `Sale of ${sale.product_name} (${formatRupee(sale.total_amount)})`,
-                              })
-                            }
-                            title="Delete Sale"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                          {isExpanded ? (
+                            <ChevronDown className="h-4 w-4" />
+                          ) : (
+                            <ChevronRight className="h-4 w-4" />
+                          )}
+                        </button>
+
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+                              {order.timestamp ? format(new Date(order.timestamp), 'hh:mm a') : '-'}
+                            </span>
+                            {order.receipt_number ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                {order.receipt_number}
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-600">
+                                Standalone
+                              </span>
+                            )}
+                            <span className="text-xs font-bold text-slate-800">
+                              {order.customer_name || 'Walk-in'}
+                              {order.customer_phone ? ` (${order.customer_phone})` : ''}
+                            </span>
+                            {order.delivery_fee > 0 && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <Truck className="h-3 w-3" /> Delivery {formatRupee(order.delivery_fee)}
+                              </span>
+                            )}
+                            {order.tip_amount > 0 && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                Tip {formatRupee(order.tip_amount)}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="text-xs text-slate-500 truncate">
+                            <span className="font-semibold text-slate-700">
+                              {order.items.length} item{order.items.length > 1 ? 's' : ''} ({order.total_quantity} unit{order.total_quantity > 1 ? 's' : ''})
+                            </span>
+                            <span className="mx-1.5 text-slate-300">•</span>
+                            <span>{itemSummary}</span>
+                          </div>
                         </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                      </div>
+
+                      <div
+                        className="flex items-center justify-between lg:justify-end gap-4 pl-8 lg:pl-0 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              order.payment_method === 'UPI'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/60'
+                                : 'bg-sky-50 text-sky-700 border border-sky-200/60'
+                            }`}
+                          >
+                            {order.payment_method}
+                          </span>
+                          <span className="text-xs text-slate-600 font-medium whitespace-nowrap">
+                            {order.received_by_name || '-'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span className="text-sm font-black text-slate-900 whitespace-nowrap">
+                            {formatRupee(order.total_amount)}
+                          </span>
+
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenOrderEdit(order)}
+                              title="Edit Order"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirm({
+                                  isOpen: true,
+                                  type: order.order_group_id ? 'order' : 'sale',
+                                  id: order.order_group_id || order.items[0].id,
+                                  label: `Order ${order.receipt_number || ''} (${order.items.length} item${order.items.length > 1 ? 's' : ''}, ${formatRupee(order.total_amount)})`,
+                                })
+                              }
+                              title="Delete Order"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Expanded Nested Items Table */}
+                    {isExpanded && (
+                      <div className="bg-slate-50/70 border-t border-slate-100 px-4 sm:px-10 py-3">
+                        <div className="bg-white rounded-xl border border-slate-200/80 overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 border-b border-slate-100 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                                <th className="py-2 px-3">Item / Product</th>
+                                <th className="py-2 px-3 text-center">Qty</th>
+                                <th className="py-2 px-3 text-right">Unit Price</th>
+                                <th className="py-2 px-3 text-right">Line Total</th>
+                                <th className="py-2 px-3">Notes</th>
+                                {order.items.length > 1 && <th className="py-2 px-3 text-right">Item Action</th>}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {order.items.map((item) => (
+                                <tr key={item.id} className="hover:bg-slate-50/50">
+                                  <td className="py-2 px-3 font-semibold text-slate-800">
+                                    <div className="flex items-center gap-1.5">
+                                      <span>{item.product_name || 'Product'}</span>
+                                      {item.is_mixed && (
+                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                          Mixed
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-center font-semibold text-slate-700">
+                                    {item.quantity}
+                                  </td>
+                                  <td className="py-2 px-3 text-right text-slate-600">
+                                    {item.price_per_item !== null ? formatRupee(item.price_per_item) : '-'}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-bold text-slate-900">
+                                    {formatRupee(item.total_amount)}
+                                  </td>
+                                  <td className="py-2 px-3 text-slate-500 max-w-xs truncate">
+                                    {item.notes || '-'}
+                                  </td>
+                                  {order.items.length > 1 && (
+                                    <td className="py-2 px-3 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setDeleteConfirm({
+                                            isOpen: true,
+                                            type: 'sale',
+                                            id: item.id,
+                                            label: `${item.product_name || 'Item'} (${formatRupee(item.total_amount)})`,
+                                          })
+                                        }
+                                        title="Delete this item from order"
+                                        className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </td>
+                                  )}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+
+                          {(order.delivery_fee > 0 || order.tip_amount > 0) && (
+                            <div className="px-3 py-2 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center justify-end gap-4 text-[11px] text-slate-600">
+                              <span>
+                                Items Subtotal: <strong className="text-slate-800">{formatRupee(order.items_subtotal)}</strong>
+                              </span>
+                              {order.delivery_fee > 0 && (
+                                <span>
+                                  Delivery Fee: <strong className="text-indigo-700">+{formatRupee(order.delivery_fee)}</strong>
+                                </span>
+                              )}
+                              {order.tip_amount > 0 && (
+                                <span>
+                                  Tip: <strong className="text-amber-700">+{formatRupee(order.tip_amount)}</strong>
+                                </span>
+                              )}
+                              <span>
+                                Order Total: <strong className="text-emerald-700">{formatRupee(order.total_amount)}</strong>
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )
         ) : (
@@ -900,8 +1102,10 @@ export default function Today() {
         onClose={() => {
           setSaleDrawerOpen(false);
           setSaleToEdit(null);
+          setSaleOrderToEdit(null);
         }}
         initialData={saleToEdit}
+        initialOrder={saleOrderToEdit}
         defaultDate={selectedDate}
         onSuccessToast={showToast}
       />
@@ -919,11 +1123,21 @@ export default function Today() {
       {/* Delete Confirmation Dialog */}
       <ConfirmDialog
         isOpen={deleteConfirm.isOpen}
-        title={`Delete ${deleteConfirm.type === 'sale' ? 'Sale Record' : 'Expense Record'}`}
+        title={`Delete ${
+          deleteConfirm.type === 'order'
+            ? 'Order'
+            : deleteConfirm.type === 'sale'
+            ? 'Sale Record'
+            : 'Expense Record'
+        }`}
         message={`Are you sure you want to delete ${deleteConfirm.label}? This will soft-delete the record and preserve audit history.`}
         confirmText="Delete Record"
         isDangerous={true}
-        isLoading={deleteSaleMutation.isPending || deleteExpenseMutation.isPending}
+        isLoading={
+          deleteSaleMutation.isPending ||
+          deleteSaleOrderMutation.isPending ||
+          deleteExpenseMutation.isPending
+        }
         onConfirm={handleDeleteConfirm}
         onCancel={() => setDeleteConfirm({ isOpen: false, type: 'sale', id: '', label: '' })}
       />

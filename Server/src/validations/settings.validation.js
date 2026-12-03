@@ -91,3 +91,28 @@ export const exportQuerySchema = {
       }
     ),
 };
+
+export const createMemberSchema = {
+  body: z
+    .object({
+      name: z.string({ required_error: 'Member name is required' }).trim().min(1, 'Member name is required').max(255),
+      email: z.string().trim().email('Invalid email address').max(255).optional().nullable().or(z.literal('')),
+      role: z.enum(['Admin', 'Seller', 'Partner']).optional().default('Partner'),
+    })
+    .strict(),
+};
+
+export const updateMemberSchema = {
+  params: z
+    .object({
+      id: z.string().uuid('Invalid member ID'),
+    })
+    .strict(),
+  body: z
+    .object({
+      name: z.string().trim().min(1, 'Member name cannot be empty').max(255).optional(),
+      email: z.string().trim().email('Invalid email address').max(255).optional().nullable().or(z.literal('')),
+      role: z.enum(['Admin', 'Seller', 'Partner']).optional(),
+    })
+    .strict(),
+};

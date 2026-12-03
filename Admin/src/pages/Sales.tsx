@@ -54,6 +54,8 @@ export default function Sales() {
 
   // Grouping state: 'day' | 'week' | 'month'
   const [group, setGroup] = useState<'day' | 'week' | 'month'>('day');
+  const [selectedChartProductId, setSelectedChartProductId] = useState<string>('');
+  const [productChartMetric, setProductChartMetric] = useState<'units' | 'sales'>('units');
 
   // Filter and pagination states for log
   const [page, setPage] = useState(1);
@@ -79,6 +81,20 @@ export default function Sales() {
     isLoading: isDashLoading,
     refetch: refetchDashboard,
   } = useSalesDashboard({ from, to, group });
+
+  React.useEffect(() => {
+    const firstProd = dashboard?.productTable?.[0]?.productId;
+    if (!firstProd) return;
+    const exists = dashboard?.productTable?.some((p) => p.productId === selectedChartProductId);
+    if (!selectedChartProductId || !exists) {
+      setSelectedChartProductId(firstProd);
+    }
+  }, [dashboard?.productTable, selectedChartProductId]);
+
+  const selectedProductSeries = React.useMemo(() => {
+    if (!selectedChartProductId || !dashboard?.productTimeSeries) return [];
+    return dashboard.productTimeSeries[selectedChartProductId] || [];
+  }, [dashboard?.productTimeSeries, selectedChartProductId]);
 
   const {
     data: logData,
@@ -446,38 +462,94 @@ export default function Sales() {
           )}
         </div>
 
-        {/* Chart 7: Product Sales (₹) & Units (Horizontal Bar) */}
+        {/* Chart 7: Product Sales Day-by-Day (Switchable Product Line Chart) */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-900 tracking-tight">Product Sales & Units</h3>
-              <p className="text-xs text-slate-400 font-medium">Comparing units and revenue per product</p>
+              <h3 className="text-sm font-bold text-slate-900 tracking-tight">Product Sales</h3>
+              <p className="text-xs text-slate-400 font-medium">
+                Day-by-day {productChartMetric === 'units' ? 'units sold' : 'revenue'} for selected product
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/80 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setProductChartMetric('units')}
+                  className={`px-2 py-1 rounded-md transition ${
+                    productChartMetric === 'units'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  Units
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProductChartMetric('sales')}
+                  className={`px-2 py-1 rounded-md transition ${
+                    productChartMetric === 'sales'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  ₹
+                </button>
+              </div>
+              <select
+                value={selectedChartProductId}
+                onChange={(e) => setSelectedChartProductId(e.target.value)}
+                className="text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 max-w-[170px] truncate"
+              >
+                {dashboard?.productTable?.map((p) => (
+                  <option key={p.productId} value={p.productId}>
+                    {p.productName}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
           {isDashLoading ? (
             <ChartSkeleton height={260} />
+          ) : selectedProductSeries.length === 0 ? (
+            <div className="h-64 flex items-center justify-center text-xs text-slate-400 font-medium">
+              No product sales data in this range.
+            </div>
           ) : (
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={dashboard?.productTable}
-                  layout="vertical"
-                  margin={{ top: 10, right: 20, left: 40, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#f1f5f9" />
-                  <XAxis type="number" tick={{ fontSize: 10 }} stroke="#94a3b8" />
+                <LineChart data={selectedProductSeries} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="label" tick={{ fontSize: 10 }} stroke="#94a3b8" />
                   <YAxis
-                    type="category"
-                    dataKey="productName"
                     tick={{ fontSize: 10 }}
                     stroke="#94a3b8"
-                    width={110}
+                    allowDecimals={false}
+                    tickFormatter={(v) => (productChartMetric === 'sales' ? `₹${v}` : `${v}`)}
                   />
-                  <Tooltip content={customTooltip} />
-                  <Legend verticalAlign="top" height={36} wrapperStyle={{ fontSize: '11px' }} />
-                  <Bar dataKey="sales" name="Sales (₹)" fill="#10b981" radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="units" name="Units Sold" fill="#0284c7" radius={[0, 4, 4, 0]} />
-                </BarChart>
+                  <Tooltip
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload || !payload.length) return null;
+                      const pt = payload[0].payload;
+                      return (
+                        <div className="bg-slate-900 text-white px-3 py-2 rounded-lg shadow-lg text-xs space-y-0.5">
+                          <div className="font-bold text-slate-200">{label}</div>
+                          <div>Units Sold: <strong>{pt.units}</strong></div>
+                          <div>Revenue: <strong>{formatRupee(pt.sales)}</strong></div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey={productChartMetric}
+                    name={productChartMetric === 'units' ? 'Units Sold' : 'Revenue (₹)'}
+                    stroke="#0f172a"
+                    strokeWidth={2}
+                    dot={{ r: 3.5, fill: '#0f172a', strokeWidth: 0 }}
+                    activeDot={{ r: 5, fill: '#10b981' }}
+                  />
+                </LineChart>
               </ResponsiveContainer>
             </div>
           )}
@@ -763,6 +835,16 @@ export default function Sales() {
                         {sale.receipt_number && (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             {sale.receipt_number}
+                          </span>
+                        )}
+                        {(sale.delivery_fee || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            Delivery {formatRupee(sale.delivery_fee)}
+                          </span>
+                        )}
+                        {(sale.tip_amount || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            Tip {formatRupee(sale.tip_amount)}
                           </span>
                         )}
                       </div>

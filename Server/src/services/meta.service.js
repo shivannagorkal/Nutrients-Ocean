@@ -3,7 +3,7 @@ import { pool } from '../db/index.js';
 export class MetaService {
   static async getMetadata() {
     const [membersRes, productsRes, categoriesRes] = await Promise.all([
-      pool.query('SELECT id, name, email FROM members ORDER BY name ASC;'),
+      pool.query('SELECT id, name, email, role FROM members ORDER BY name ASC;'),
       pool.query('SELECT id, name, default_price, is_active FROM products ORDER BY name ASC;'),
       pool.query('SELECT id, name FROM expense_categories ORDER BY name ASC;'),
     ]);
@@ -19,6 +19,7 @@ export class MetaService {
         payment_methods: ['UPI', 'Cash'],
         expense_payment_methods: ['UPI', 'Cash', 'Personal Payment'],
         expense_types: ['Regular Business Expense', 'Initial Investment'],
+        member_roles: ['Admin', 'Seller', 'Partner'],
       },
     };
   }

@@ -23,6 +23,28 @@ export interface SaleRecord {
   receipt_number?: string | null;
   customer_name?: string | null;
   customer_phone?: string | null;
+  delivery_fee?: number;
+  tip_amount?: number;
+}
+
+export interface SaleOrderGroup {
+  orderKey: string;
+  order_group_id: string | null;
+  receipt_number: string | null;
+  timestamp: string;
+  sale_date: string;
+  payment_method: 'UPI' | 'Cash';
+  received_by: string;
+  received_by_name?: string;
+  customer_name?: string | null;
+  customer_phone?: string | null;
+  notes?: string | null;
+  delivery_fee: number;
+  tip_amount: number;
+  items_subtotal: number;
+  total_amount: number;
+  total_quantity: number;
+  items: SaleRecord[];
 }
 
 export interface SalesResponse {
@@ -77,6 +99,15 @@ export interface SalesDashboardData {
     isMixed: boolean;
     defaultPrice?: number | null;
   }>;
+  productTimeSeries?: Record<
+    string,
+    Array<{
+      date: string;
+      label: string;
+      units: number;
+      sales: number;
+    }>
+  >;
   paymentSplit: Array<{
     method: 'UPI' | 'Cash';
     amount: number;
@@ -133,6 +164,8 @@ export interface CreateSaleOrderPayload {
   received_by: string;
   customer_name?: string | null;
   customer_phone?: string | null;
+  delivery_fee?: number;
+  tip_amount?: number;
   notes?: string | null;
   items: SaleOrderItem[];
 }
@@ -215,6 +248,40 @@ export function useDeleteSale() {
       queryClient.invalidateQueries({ queryKey: ['sales-dashboard'] });
       queryClient.invalidateQueries({ queryKey: ['today'] });
       queryClient.invalidateQueries({ queryKey: ['overview'] });
+    },
+  });
+}
+
+export function useUpdateSaleOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderGroupId, data }: { orderGroupId: string; data: CreateSaleOrderPayload }) => {
+      const res: any = await api.put(`/sales/order/${orderGroupId}`, data);
+      return res;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
+      queryClient.invalidateQueries({ queryKey: ['partners'] });
+    },
+  });
+}
+
+export function useDeleteSaleOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (orderGroupId: string) => {
+      const res: any = await api.delete(`/sales/order/${orderGroupId}`);
+      return res;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sales'] });
+      queryClient.invalidateQueries({ queryKey: ['sales-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['today'] });
+      queryClient.invalidateQueries({ queryKey: ['overview'] });
+      queryClient.invalidateQueries({ queryKey: ['partners'] });
     },
   });
 }

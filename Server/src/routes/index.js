@@ -13,6 +13,7 @@ import expensesRoutes from './expenses.routes.js';
 import settlementsRoutes from './settlements.routes.js';
 import productsRoutes from './products.routes.js';
 import categoriesRoutes from './categories.routes.js';
+import membersRoutes from './members.routes.js';
 import exportRoutes from './export.routes.js';
 import { generalRateLimiter } from '../middlewares/rateLimit.middleware.js';
 
@@ -48,6 +49,7 @@ router.use('/settlements', settlementsRoutes);
 // Settings and Export routes per Section 8
 router.use('/products', productsRoutes);
 router.use('/categories', categoriesRoutes);
+router.use('/members', membersRoutes);
 router.use('/export', exportRoutes);
 
 export default router;

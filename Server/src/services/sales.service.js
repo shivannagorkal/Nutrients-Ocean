@@ -29,6 +29,8 @@ export class SalesService {
       total_amount,
       payment_method,
       received_by,
+      delivery_fee = 0,
+      tip_amount = 0,
       notes,
     } = data;
 
@@ -62,9 +64,9 @@ export class SalesService {
     const insertQuery = `
       INSERT INTO sales (
         sale_date, product_id, quantity, price_per_item, total_amount,
-        payment_method, received_by, notes, is_mixed, source, created_by
+        payment_method, received_by, delivery_fee, tip_amount, notes, is_mixed, source, created_by
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'app', $10)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'app', $12)
       RETURNING *;
     `;
 
@@ -76,6 +78,8 @@ export class SalesService {
       total_amount,
       payment_method,
       received_by,
+      Number(delivery_fee) || 0,
+      Number(tip_amount) || 0,
       notes ? notes.trim() : null,
       isMixed,
       userEmail,
@@ -86,6 +90,8 @@ export class SalesService {
     // Format money as numbers
     createdRecord.price_per_item = createdRecord.price_per_item ? parseFloat(createdRecord.price_per_item) : null;
     createdRecord.total_amount = parseFloat(createdRecord.total_amount);
+    createdRecord.delivery_fee = parseFloat(createdRecord.delivery_fee) || 0;
+    createdRecord.tip_amount = parseFloat(createdRecord.tip_amount) || 0;
 
     // Audit log
     await recordAudit({
@@ -109,19 +115,26 @@ export class SalesService {
       received_by,
       customer_name = null,
       customer_phone = null,
+      delivery_fee = 0,
+      tip_amount = 0,
       notes = null,
       items = [],
+      existingOrderGroupId = null,
+      existingReceiptNumber = null,
+      existingTimestamp = null,
     } = orderData;
 
-    const orderGroupId = crypto.randomUUID();
+    const orderGroupId = existingOrderGroupId || crypto.randomUUID();
     const d = new Date();
     const datePart = d.toISOString().slice(2, 10).replace(/-/g, '');
     const rand = Math.floor(100 + Math.random() * 900);
     const suffix = orderIndex > 0 ? `-${orderIndex + 1}` : '';
-    const receiptNumber = `NO-SAL-${datePart}-${rand}${suffix}`;
+    const receiptNumber = existingReceiptNumber || `NO-SAL-${datePart}-${rand}${suffix}`;
+    const deliveryFee = Number(delivery_fee) || 0;
+    const tipAmount = Number(tip_amount) || 0;
 
     const insertedRecords = [];
-    let totalOrderAmount = 0;
+    let itemsSubtotal = 0;
 
     for (const it of items) {
       const prod = productMap.get(it.product_id);
@@ -136,19 +149,31 @@ export class SalesService {
           ? Number(it.total_amount)
           : qty * pricePerItem;
 
-      totalOrderAmount += lineTotal;
+      itemsSubtotal += lineTotal;
 
-      const insertQuery = `
-        INSERT INTO sales (
-          sale_date, product_id, quantity, price_per_item, total_amount,
-          payment_method, received_by, notes, is_mixed, source, created_by,
-          order_group_id, receipt_number, customer_name, customer_phone
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'app', $10, $11, $12, $13, $14)
-        RETURNING *;
-      `;
+      const insertQuery = existingTimestamp
+        ? `
+          INSERT INTO sales (
+            timestamp, sale_date, product_id, quantity, price_per_item, total_amount,
+            payment_method, received_by, notes, is_mixed, source, created_by,
+            order_group_id, receipt_number, customer_name, customer_phone,
+            delivery_fee, tip_amount
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'app', $11, $12, $13, $14, $15, $16, $17)
+          RETURNING *;
+        `
+        : `
+          INSERT INTO sales (
+            sale_date, product_id, quantity, price_per_item, total_amount,
+            payment_method, received_by, notes, is_mixed, source, created_by,
+            order_group_id, receipt_number, customer_name, customer_phone,
+            delivery_fee, tip_amount
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'app', $10, $11, $12, $13, $14, $15, $16)
+          RETURNING *;
+        `;
 
-      const res = await client.query(insertQuery, [
+      const baseParams = [
         sale_date,
         it.product_id,
         qty,
@@ -163,18 +188,30 @@ export class SalesService {
         receiptNumber,
         customer_name ? customer_name.trim() : null,
         customer_phone ? customer_phone.trim() : null,
-      ]);
+        deliveryFee,
+        tipAmount,
+      ];
+
+      const res = await client.query(
+        insertQuery,
+        existingTimestamp ? [existingTimestamp, ...baseParams] : baseParams
+      );
 
       const record = res.rows[0];
       record.price_per_item = record.price_per_item ? parseFloat(record.price_per_item) : null;
       record.total_amount = parseFloat(record.total_amount);
+      record.delivery_fee = parseFloat(record.delivery_fee) || 0;
+      record.tip_amount = parseFloat(record.tip_amount) || 0;
       insertedRecords.push(record);
     }
 
     return {
       order_group_id: orderGroupId,
       receipt_number: receiptNumber,
-      total_amount: totalOrderAmount,
+      items_subtotal: itemsSubtotal,
+      delivery_fee: deliveryFee,
+      tip_amount: tipAmount,
+      total_amount: itemsSubtotal + deliveryFee + tipAmount,
       items_count: insertedRecords.length,
       customer_name: customer_name ? customer_name.trim() : null,
       customer_phone: customer_phone ? customer_phone.trim() : null,
@@ -352,6 +389,8 @@ export class SalesService {
         s.id, s.timestamp, s.sale_date, s.product_id, s.quantity, 
         s.price_per_item, s.total_amount, s.payment_method, s.received_by,
         s.notes, s.is_mixed, s.source, s.created_by, s.created_at, s.updated_at,
+        s.order_group_id, s.receipt_number, s.customer_name, s.customer_phone,
+        s.delivery_fee, s.tip_amount,
         p.name as product_name,
         m.name as received_by_name
       FROM sales s
@@ -368,6 +407,8 @@ export class SalesService {
       ...r,
       price_per_item: r.price_per_item ? parseFloat(r.price_per_item) : null,
       total_amount: parseFloat(r.total_amount),
+      delivery_fee: parseFloat(r.delivery_fee) || 0,
+      tip_amount: parseFloat(r.tip_amount) || 0,
     }));
 
     return {
@@ -401,6 +442,8 @@ export class SalesService {
       ...r,
       price_per_item: r.price_per_item ? parseFloat(r.price_per_item) : null,
       total_amount: parseFloat(r.total_amount),
+      delivery_fee: parseFloat(r.delivery_fee) || 0,
+      tip_amount: parseFloat(r.tip_amount) || 0,
     };
   }
 
@@ -448,6 +491,10 @@ export class SalesService {
       data.customer_phone !== undefined
         ? (data.customer_phone ? data.customer_phone.trim() : null)
         : existing.customer_phone;
+    const updatedDeliveryFee =
+      data.delivery_fee !== undefined ? (Number(data.delivery_fee) || 0) : (Number(existing.delivery_fee) || 0);
+    const updatedTipAmount =
+      data.tip_amount !== undefined ? (Number(data.tip_amount) || 0) : (Number(existing.tip_amount) || 0);
 
     const updateQuery = `
       UPDATE sales
@@ -463,8 +510,10 @@ export class SalesService {
         is_mixed = $9,
         customer_name = $10,
         customer_phone = $11,
+        delivery_fee = $12,
+        tip_amount = $13,
         updated_at = NOW()
-      WHERE id = $12 AND deleted_at IS NULL
+      WHERE id = $14 AND deleted_at IS NULL
       RETURNING *;
     `;
 
@@ -480,12 +529,16 @@ export class SalesService {
       isMixed,
       updatedCustomerName,
       updatedCustomerPhone,
+      updatedDeliveryFee,
+      updatedTipAmount,
       id,
     ]);
 
     const updatedRecord = res.rows[0];
     updatedRecord.price_per_item = updatedRecord.price_per_item ? parseFloat(updatedRecord.price_per_item) : null;
     updatedRecord.total_amount = parseFloat(updatedRecord.total_amount);
+    updatedRecord.delivery_fee = parseFloat(updatedRecord.delivery_fee) || 0;
+    updatedRecord.tip_amount = parseFloat(updatedRecord.tip_amount) || 0;
 
     await recordAudit({
       userEmail,
@@ -516,6 +569,122 @@ export class SalesService {
     });
 
     return { ok: true };
+  }
+
+  /**
+   * Update an entire multi-item order by order_group_id
+   */
+  static async updateSaleOrder(orderGroupId, data, userEmail) {
+    const { received_by, items = [] } = data;
+    if (!items || items.length === 0) {
+      throw new AppError('Order must contain at least one item', 400, 'EMPTY_ORDER');
+    }
+
+    const memRes = await pool.query('SELECT id FROM members WHERE id = $1;', [received_by]);
+    if (memRes.rows.length === 0) {
+      throw new AppError('Received by member not found', 400, 'MEMBER_NOT_FOUND');
+    }
+
+    const productIds = [...new Set(items.map((it) => it.product_id))];
+    const prodRes = await pool.query(
+      'SELECT id, name, default_price FROM products WHERE id = ANY($1::uuid[]) AND is_active = true;',
+      [productIds]
+    );
+    const productMap = new Map(prodRes.rows.map((p) => [p.id, p]));
+
+    for (const it of items) {
+      const prod = productMap.get(it.product_id);
+      if (!prod) {
+        throw new AppError(`Product with ID ${it.product_id} not found or is inactive`, 400, 'PRODUCT_NOT_FOUND');
+      }
+      const isMixed = prod.name.toLowerCase() === 'other';
+      const itemNotes = it.notes || data.notes;
+      if (isMixed && (!itemNotes || itemNotes.trim().length < 3)) {
+        throw new AppError(
+          'Notes are required (minimum 3 characters) when product is "Other"',
+          400,
+          'VALIDATION_ERROR'
+        );
+      }
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const existingRes = await client.query(
+        'SELECT * FROM sales WHERE order_group_id = $1 AND deleted_at IS NULL ORDER BY created_at ASC;',
+        [orderGroupId]
+      );
+      if (existingRes.rows.length === 0) {
+        throw new AppError('Order not found', 404, 'ORDER_NOT_FOUND');
+      }
+
+      const firstExisting = existingRes.rows[0];
+      await client.query(
+        'UPDATE sales SET deleted_at = NOW() WHERE order_group_id = $1 AND deleted_at IS NULL;',
+        [orderGroupId]
+      );
+
+      const updatedOrder = await this._insertOrderWithClient(
+        client,
+        {
+          ...data,
+          existingOrderGroupId: orderGroupId,
+          existingReceiptNumber: firstExisting.receipt_number,
+          existingTimestamp: firstExisting.timestamp,
+        },
+        productMap,
+        userEmail,
+        0
+      );
+
+      await client.query('COMMIT');
+
+      await recordAudit({
+        userEmail,
+        action: 'update_order',
+        entity: 'sales',
+        entityId: orderGroupId,
+        before: { items_count: existingRes.rows.length, records: existingRes.rows },
+        after: updatedOrder,
+      });
+
+      return updatedOrder;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Soft delete all items in a multi-item order by order_group_id
+   */
+  static async deleteSaleOrder(orderGroupId, userEmail) {
+    const existingRes = await pool.query(
+      'SELECT * FROM sales WHERE order_group_id = $1 AND deleted_at IS NULL;',
+      [orderGroupId]
+    );
+    if (existingRes.rows.length === 0) {
+      throw new AppError('Order not found', 404, 'ORDER_NOT_FOUND');
+    }
+
+    await pool.query(
+      'UPDATE sales SET deleted_at = NOW() WHERE order_group_id = $1 AND deleted_at IS NULL;',
+      [orderGroupId]
+    );
+
+    await recordAudit({
+      userEmail,
+      action: 'delete_order',
+      entity: 'sales',
+      entityId: orderGroupId,
+      before: { items_count: existingRes.rows.length, records: existingRes.rows },
+    });
+
+    return { ok: true, deleted_items: existingRes.rows.length };
   }
 }
 

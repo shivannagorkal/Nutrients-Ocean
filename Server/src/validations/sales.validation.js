@@ -44,6 +44,8 @@ export const createSaleSchema = {
         invalid_type_error: "Payment method must be either 'UPI' or 'Cash'",
       }),
       received_by: z.string({ required_error: 'Received by member is required' }).uuid('Invalid member ID'),
+      delivery_fee: z.number().min(0, 'Delivery fee cannot be negative').max(100000).optional().default(0),
+      tip_amount: z.number().min(0, 'Tip amount cannot be negative').max(100000).optional().default(0),
       notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional().nullable(),
     })
     .strict(),
@@ -73,6 +75,8 @@ export const updateSaleSchema = {
       received_by: z.string().uuid('Invalid member ID').optional(),
       customer_name: z.string().trim().max(255).optional().nullable(),
       customer_phone: z.string().trim().max(20).optional().nullable(),
+      delivery_fee: z.number().min(0, 'Delivery fee cannot be negative').max(100000).optional(),
+      tip_amount: z.number().min(0, 'Tip amount cannot be negative').max(100000).optional(),
       notes: z.string().trim().max(500).optional().nullable(),
     })
     .strict(),
@@ -119,6 +123,8 @@ export const createSaleOrderSchema = {
       received_by: z.string({ required_error: 'Received by member is required' }).uuid('Invalid member ID'),
       customer_name: z.string().trim().max(255).optional().nullable(),
       customer_phone: z.string().trim().max(20).optional().nullable(),
+      delivery_fee: z.number().min(0, 'Delivery fee cannot be negative').max(100000).optional().default(0),
+      tip_amount: z.number().min(0, 'Tip amount cannot be negative').max(100000).optional().default(0),
       notes: z.string().trim().max(500, 'Notes cannot exceed 500 characters').optional().nullable(),
       items: z
         .array(
@@ -148,6 +154,19 @@ export const createSaleOrdersBatchSchema = {
         .max(25, 'Cannot submit more than 25 orders at once'),
     })
     .strict(),
+};
+
+export const orderGroupParamsSchema = {
+  params: z
+    .object({
+      orderGroupId: z.string().uuid('Invalid order group ID'),
+    })
+    .strict(),
+};
+
+export const updateSaleOrderSchema = {
+  params: orderGroupParamsSchema.params,
+  body: createSaleOrderSchema.body,
 };
 
 export default {

@@ -22,12 +22,30 @@ export function round2(val) {
 }
 
 /**
- * Sales: Sum of total_amount. Money actually received.
- * Never recalculate from quantity * price.
+ * Order extras (delivery_fee + tip_amount): Deduplicated per distinct order
+ * (order_group_id || id) so multi-item orders are never double-counted.
+ */
+export function calculateOrderExtras(salesRows = []) {
+  if (!salesRows || salesRows.length === 0) return 0;
+  const seenOrders = new Set();
+  let extras = 0;
+  for (const row of salesRows) {
+    const key = row.order_group_id || row.id;
+    if (!seenOrders.has(key)) {
+      seenOrders.add(key);
+      extras += (parseFloat(row.delivery_fee) || 0) + (parseFloat(row.tip_amount) || 0);
+    }
+  }
+  return round2(extras);
+}
+
+/**
+ * Sales: Sum of total_amount + deduplicated order extras (delivery_fee + tip_amount).
+ * Money actually received. Never recalculate from quantity * price.
  */
 export function calculateSales(salesRows = []) {
-  const sum = salesRows.reduce((acc, row) => acc + (parseFloat(row.total_amount) || 0), 0);
-  return round2(sum);
+  const itemsSum = salesRows.reduce((acc, row) => acc + (parseFloat(row.total_amount) || 0), 0);
+  return round2(itemsSum + calculateOrderExtras(salesRows));
 }
 
 /**
@@ -233,9 +251,18 @@ export function calculatePaymentSplit(salesRows = []) {
   let cashCount = 0;
   let upiAmount = 0;
   let upiCount = 0;
+  const seenOrders = new Set();
 
   for (const row of salesRows) {
-    const amt = parseFloat(row.total_amount) || 0;
+    const key = row.order_group_id || row.id;
+    const isFirstForOrder = !seenOrders.has(key);
+    if (isFirstForOrder) seenOrders.add(key);
+
+    const extras = isFirstForOrder
+      ? (parseFloat(row.delivery_fee) || 0) + (parseFloat(row.tip_amount) || 0)
+      : 0;
+    const amt = (parseFloat(row.total_amount) || 0) + extras;
+
     if (row.payment_method === 'Cash') {
       cashAmount += amt;
       cashCount += 1;
@@ -281,8 +308,16 @@ export function calculateReceivedBySplit(salesRows = [], members = []) {
   }
 
   let totalSales = 0;
+  const seenOrders = new Set();
   for (const row of salesRows) {
-    const amt = parseFloat(row.total_amount) || 0;
+    const key = row.order_group_id || row.id;
+    const isFirstForOrder = !seenOrders.has(key);
+    if (isFirstForOrder) seenOrders.add(key);
+
+    const extras = isFirstForOrder
+      ? (parseFloat(row.delivery_fee) || 0) + (parseFloat(row.tip_amount) || 0)
+      : 0;
+    const amt = (parseFloat(row.total_amount) || 0) + extras;
     totalSales += amt;
     const mId = row.received_by;
     const mName = row.received_by_name || 'Unknown';
@@ -349,6 +384,7 @@ export async function getTodayDashboardData(dateStr) {
       s.price_per_item, s.total_amount, s.payment_method, s.received_by, 
       s.notes, s.is_mixed, s.source,
       s.order_group_id, s.receipt_number, s.customer_name, s.customer_phone,
+      s.delivery_fee, s.tip_amount,
       p.name AS product_name,
       m.name AS received_by_name
     FROM sales s
@@ -384,6 +420,8 @@ export async function getTodayDashboardData(dateStr) {
     quantity: parseInt(r.quantity, 10) || 1,
     price_per_item: r.price_per_item !== null && r.price_per_item !== undefined ? parseFloat(r.price_per_item) : null,
     total_amount: parseFloat(r.total_amount) || 0,
+    delivery_fee: parseFloat(r.delivery_fee) || 0,
+    tip_amount: parseFloat(r.tip_amount) || 0,
   }));
 
   const parsedExpenseRows = expensesRes.rows.map((r) => ({
@@ -484,12 +522,21 @@ export function buildTimelineSeries({
     });
   }
 
+  const seenOrders = new Set();
   for (const s of salesRows) {
     const d = s.sale_date;
     if (dailyMap.has(d)) {
       const cur = dailyMap.get(d);
-      cur.sales = round2(cur.sales + (parseFloat(s.total_amount) || 0));
-      cur.orders += 1;
+      const key = s.order_group_id || s.id;
+      const isFirstForOrder = !seenOrders.has(key);
+      if (isFirstForOrder) seenOrders.add(key);
+
+      const extras = isFirstForOrder
+        ? (parseFloat(s.delivery_fee) || 0) + (parseFloat(s.tip_amount) || 0)
+        : 0;
+
+      cur.sales = round2(cur.sales + (parseFloat(s.total_amount) || 0) + extras);
+      if (isFirstForOrder) cur.orders += 1;
       cur.itemsSold += parseInt(s.quantity, 10) || 0;
     }
   }
@@ -618,6 +665,74 @@ export function buildTimelineSeries({
 }
 
 /**
+ * Builds per-product time series (day/week/month) zero-filled over [from, to].
+ * Product sales reflect item revenue only (excluding delivery_fee & tip_amount).
+ */
+export function buildProductTimeSeries({
+  from,
+  to,
+  group = 'day',
+  salesRows = [],
+  products = [],
+}) {
+  const targetDays = generateDateRange(from, to);
+  const productIds = new Set(products.map((p) => p.id));
+  for (const s of salesRows) {
+    if (s.product_id) productIds.add(s.product_id);
+  }
+
+  const result = {};
+
+  for (const prodId of productIds) {
+    const prodSales = salesRows.filter((s) => s.product_id === prodId);
+    const dailyMap = new Map();
+    for (const day of targetDays) {
+      dailyMap.set(day, { date: day, label: formatDateLabel(day), units: 0, sales: 0 });
+    }
+
+    for (const s of prodSales) {
+      if (dailyMap.has(s.sale_date)) {
+        const cur = dailyMap.get(s.sale_date);
+        cur.units += parseInt(s.quantity, 10) || 0;
+        cur.sales = round2(cur.sales + (parseFloat(s.total_amount) || 0));
+      }
+    }
+
+    const dailyArr = targetDays.map((d) => dailyMap.get(d));
+
+    if (group === 'day') {
+      result[prodId] = dailyArr;
+    } else if (group === 'week') {
+      const weekMap = new Map();
+      for (const d of dailyArr) {
+        const monday = getMondayOfWeek(d.date);
+        if (!weekMap.has(monday)) {
+          weekMap.set(monday, { date: monday, label: formatWeekLabel(monday), units: 0, sales: 0 });
+        }
+        const w = weekMap.get(monday);
+        w.units += d.units;
+        w.sales = round2(w.sales + d.sales);
+      }
+      result[prodId] = Array.from(weekMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+    } else if (group === 'month') {
+      const monthMap = new Map();
+      for (const d of dailyArr) {
+        const monthKey = d.date.slice(0, 7);
+        if (!monthMap.has(monthKey)) {
+          monthMap.set(monthKey, { date: monthKey, label: formatMonthLabel(monthKey), units: 0, sales: 0 });
+        }
+        const m = monthMap.get(monthKey);
+        m.units += d.units;
+        m.sales = round2(m.sales + d.sales);
+      }
+      result[prodId] = Array.from(monthMap.values()).sort((a, b) => a.date.localeCompare(b.date));
+    }
+  }
+
+  return result;
+}
+
+/**
  * Fetch and assemble full Sales Dashboard data (/api/sales?from=&to=&group=)
  */
 export async function getSalesDashboardData({ from, to, group = 'day' }) {
@@ -631,6 +746,7 @@ export async function getSalesDashboardData({ from, to, group = 'day' }) {
       s.id, s.timestamp, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date, s.product_id, s.quantity, 
       s.price_per_item, s.total_amount, s.payment_method, s.received_by, 
       s.notes, s.is_mixed, s.source,
+      s.order_group_id, s.delivery_fee, s.tip_amount,
       p.name AS product_name,
       m.name AS received_by_name
     FROM sales s
@@ -668,10 +784,18 @@ export async function getSalesDashboardData({ from, to, group = 'day' }) {
 
   // Calculate best day
   const dailyBreakdown = new Map();
+  const seenBestDayOrders = new Set();
   for (const s of salesInRange) {
+    const key = s.order_group_id || s.id;
+    const isFirstForOrder = !seenBestDayOrders.has(key);
+    if (isFirstForOrder) seenBestDayOrders.add(key);
+
+    const extras = isFirstForOrder
+      ? (parseFloat(s.delivery_fee) || 0) + (parseFloat(s.tip_amount) || 0)
+      : 0;
     dailyBreakdown.set(
       s.sale_date,
-      round2((dailyBreakdown.get(s.sale_date) || 0) + (parseFloat(s.total_amount) || 0))
+      round2((dailyBreakdown.get(s.sale_date) || 0) + (parseFloat(s.total_amount) || 0) + extras)
     );
   }
 
@@ -717,6 +841,13 @@ export async function getSalesDashboardData({ from, to, group = 'day' }) {
   }
 
   const productTable = calculateProductBreakdown(salesInRange, productsRes.rows);
+  const productTimeSeries = buildProductTimeSeries({
+    from: effectiveFrom,
+    to: effectiveTo,
+    group: effectiveGroup,
+    salesRows: salesInRange,
+    products: productsRes.rows,
+  });
   const paymentSplit = calculatePaymentSplit(salesInRange);
   const memberSplit = calculateReceivedBySplit(salesInRange, membersRes.rows);
 
@@ -732,6 +863,7 @@ export async function getSalesDashboardData({ from, to, group = 'day' }) {
     },
     chartSeries,
     productTable,
+    productTimeSeries,
     paymentSplit,
     memberSplit,
     hourlyData: hourly,
@@ -761,7 +893,8 @@ export async function getExpensesDashboardData({ from, to, group = 'day' }) {
 
   const salesQuery = `
     SELECT 
-      s.id, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date, s.total_amount
+      s.id, TO_CHAR(s.sale_date, 'YYYY-MM-DD') AS sale_date, s.total_amount,
+      s.order_group_id, s.delivery_fee, s.tip_amount
     FROM sales s
     WHERE s.sale_date >= $1 AND s.sale_date <= $2 AND s.deleted_at IS NULL;
   `;
@@ -932,7 +1065,11 @@ export async function getOverviewDashboardData({ from, to, group = 'day' }) {
 
   const allTimeNetRes = await pool.query(`
     SELECT 
-      (COALESCE((SELECT SUM(total_amount) FROM sales WHERE deleted_at IS NULL), 0) -
+      (COALESCE((SELECT SUM(total_amount) FROM sales WHERE deleted_at IS NULL), 0) +
+       COALESCE((SELECT SUM(delivery_fee + tip_amount) FROM (
+         SELECT DISTINCT ON (COALESCE(order_group_id::text, id::text)) delivery_fee, tip_amount
+         FROM sales WHERE deleted_at IS NULL
+       ) ord_extras), 0) -
        COALESCE((SELECT SUM(amount) FROM expenses WHERE expense_type = 'Regular Business Expense' AND deleted_at IS NULL), 0)) AS net_all_time;
   `);
   const netAllTime = round2(parseFloat(allTimeNetRes.rows[0].net_all_time) || 0);

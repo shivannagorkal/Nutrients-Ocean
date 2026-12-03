@@ -38,6 +38,24 @@ export class SalesController {
     }
   }
 
+  static async updateSaleOrder(req, res, next) {
+    try {
+      const result = await SalesService.updateSaleOrder(req.params.orderGroupId, req.body, req.user.email);
+      return res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static async deleteSaleOrder(req, res, next) {
+    try {
+      const result = await SalesService.deleteSaleOrder(req.params.orderGroupId, req.user.email);
+      return res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async listSales(req, res, next) {
     try {
       const data = await SalesService.listSales(req.query);

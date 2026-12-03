@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useProducts, useCreateProduct, useUpdateProduct, ProductItem } from '../api/products';
 import { useCategories, useCreateCategory, useUpdateCategory, CategoryItem } from '../api/categories';
-import { useMetadata } from '../api/meta';
+import { useMetadata, useCreateMember, useUpdateMember, Member, MemberRole } from '../api/meta';
 import { downloadExportFile } from '../api/export';
 import { TableSkeleton, CardSkeleton } from '../components/Skeleton';
 import { formatRupee, formatDate } from '../lib/format';
@@ -42,8 +42,18 @@ export default function Settings() {
 
   // Meta (Members)
   const { data: metaData, isLoading: loadingMeta } = useMetadata();
+  const createMemberMutation = useCreateMember();
+  const updateMemberMutation = useUpdateMember();
 
   // Modals state
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<Member | null>(null);
+  const [memberForm, setMemberForm] = useState<{ name: string; email: string; role: MemberRole }>({
+    name: '',
+    email: '',
+    role: 'Partner',
+  });
+  const [memberError, setMemberError] = useState<string | null>(null);
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
   const [productForm, setProductForm] = useState({ name: '', default_price: '', is_active: true });
@@ -69,6 +79,51 @@ export default function Settings() {
 
   // Health ping state
   const [healthStatus, setHealthStatus] = useState<'checking' | 'healthy' | 'error' | null>(null);
+
+  // Handlers for Member Modal
+  const openAddMember = () => {
+    setEditingMember(null);
+    setMemberForm({ name: '', email: '', role: 'Partner' });
+    setMemberError(null);
+    setMemberModalOpen(true);
+  };
+
+  const openEditMember = (member: Member) => {
+    setEditingMember(member);
+    setMemberForm({
+      name: member.name,
+      email: member.email || '',
+      role: member.role || 'Partner',
+    });
+    setMemberError(null);
+    setMemberModalOpen(true);
+  };
+
+  const handleSaveMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMemberError(null);
+
+    if (!memberForm.name.trim()) {
+      setMemberError('Member name is required');
+      return;
+    }
+
+    try {
+      const payload = {
+        name: memberForm.name.trim(),
+        email: memberForm.email.trim() || null,
+        role: memberForm.role,
+      };
+      if (editingMember) {
+        await updateMemberMutation.mutateAsync({ id: editingMember.id, data: payload });
+      } else {
+        await createMemberMutation.mutateAsync(payload);
+      }
+      setMemberModalOpen(false);
+    } catch (err: any) {
+      setMemberError(err.message || 'Failed to save member');
+    }
+  };
 
   // Handlers for Product Modal
   const openAddProduct = () => {
@@ -495,11 +550,20 @@ export default function Settings() {
       {/* TAB 3: MEMBERS */}
       {activeTab === 'members' && (
         <div className="space-y-4">
-          <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs">
-            <h2 className="text-sm font-bold text-slate-900">Partnership Members</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Founding partners of Nutrients Ocean with equity, investment records, and reimbursement tracking.
-            </p>
+          <div className="bg-white p-4 rounded-xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Team & Partnership Members</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Manage admins, sellers, and partners with equity, sales attribution, and reimbursement tracking.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={openAddMember}
+              className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 transition self-start sm:self-auto"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Member
+            </button>
           </div>
 
           {loadingMeta ? (
@@ -510,32 +574,53 @@ export default function Settings() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {metaData?.members.map((member) => (
-                <div
-                  key={member.id}
-                  className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs hover:border-slate-300 transition"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm">
-                      {member.name
-                        .split(' ')
-                        .map((n) => n[0])
-                        .join('')
-                        .slice(0, 2)}
+              {metaData?.members.map((member) => {
+                const role = member.role || 'Partner';
+                const roleBadgeClass =
+                  role === 'Admin'
+                    ? 'text-indigo-700 bg-indigo-50 border border-indigo-200'
+                    : role === 'Seller'
+                    ? 'text-sky-700 bg-sky-50 border border-sky-200'
+                    : 'text-emerald-700 bg-emerald-50 border border-emerald-200';
+
+                return (
+                  <div
+                    key={member.id}
+                    className="bg-white rounded-xl p-5 border border-slate-200/80 shadow-xs hover:border-slate-300 transition"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm shrink-0">
+                          {member.name
+                            .split(' ')
+                            .map((n) => n[0])
+                            .join('')
+                            .slice(0, 2)
+                            .toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-bold text-slate-900 truncate">{member.name}</h3>
+                          <p className="text-xs text-slate-500 truncate">{member.email || 'No email set'}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openEditMember(member)}
+                        title="Edit Member"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-slate-900">{member.name}</h3>
-                      <p className="text-xs text-slate-500">{member.email || 'Partner'}</p>
+                    <div className="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
+                      <span className="text-slate-500">Role</span>
+                      <span className={`font-semibold px-2 py-0.5 rounded ${roleBadgeClass}`}>
+                        {role}
+                      </span>
                     </div>
                   </div>
-                  <div className="mt-4 pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
-                    <span className="text-slate-500">Role</span>
-                    <span className="font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded">
-                      Partner / Owner
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -897,6 +982,91 @@ export default function Settings() {
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   )}
                   <span>Save Category</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MEMBER MODAL */}
+      {memberModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <h3 className="text-base font-bold text-slate-900 mb-1">
+              {editingMember ? 'Edit Member' : 'Add New Member'}
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Add an Admin, Seller, or Partner to assign sales, expenses, and settlements
+            </p>
+
+            {memberError && (
+              <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>{memberError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveMember} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Member Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Athman T K"
+                  value={memberForm.name}
+                  onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Email (Optional)
+                </label>
+                <input
+                  type="email"
+                  placeholder="e.g. athman@nutrientsocean.com"
+                  value={memberForm.email}
+                  onChange={(e) => setMemberForm({ ...memberForm, email: e.target.value })}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 focus:outline-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Role *
+                </label>
+                <select
+                  value={memberForm.role}
+                  onChange={(e) => setMemberForm({ ...memberForm, role: e.target.value as MemberRole })}
+                  className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-semibold focus:outline-emerald-500"
+                >
+                  <option value="Partner">Partner</option>
+                  <option value="Admin">Admin</option>
+                  <option value="Seller">Seller</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setMemberModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createMemberMutation.isPending || updateMemberMutation.isPending}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 disabled:bg-slate-600 rounded-lg shadow-xs transition flex items-center gap-1.5"
+                >
+                  {(createMemberMutation.isPending || updateMemberMutation.isPending) && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  )}
+                  <span>Save Member</span>
                 </button>
               </div>
             </form>

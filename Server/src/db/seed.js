@@ -9,17 +9,18 @@ export async function seed() {
 
     // 1. Seed members
     const members = [
-      { name: 'Shivanna Gorkal', email: 'shivanna@nutrientsocean.com' },
-      { name: 'Uday K S', email: 'uday@nutrientsocean.com' },
-      { name: 'Sachin Kumar Dadmi', email: 'sachin@nutrientsocean.com' },
+      { name: 'Shivanna Gorkal', email: 'shivanna@nutrientsocean.com', role: 'Partner' },
+      { name: 'Uday K S', email: 'uday@nutrientsocean.com', role: 'Partner' },
+      { name: 'Sachin Kumar Dadmi', email: 'sachin@nutrientsocean.com', role: 'Partner' },
+      { name: 'Athman T K', email: null, role: 'Partner' },
     ];
 
     for (const m of members) {
       await client.query(
-        `INSERT INTO members (name, email)
-         VALUES ($1, $2)
-         ON CONFLICT (name) DO UPDATE SET email = EXCLUDED.email;`,
-        [m.name, m.email]
+        `INSERT INTO members (name, email, role)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (name) DO UPDATE SET email = COALESCE(EXCLUDED.email, members.email), role = EXCLUDED.role;`,
+        [m.name, m.email, m.role]
       );
     }
     console.log(`Seeded ${members.length} members.`);
